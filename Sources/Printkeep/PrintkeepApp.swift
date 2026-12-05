@@ -1,30 +1,52 @@
 import AppKit
-import PrintSorterCore
+import PrintkeepCore
 import SwiftUI
 
 @main
-struct PrintSorterApp: App {
+struct PrintkeepApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
         MenuBarExtra {
             MenuContent(model: model)
         } label: {
-            Image(systemName: model.busy ? "printer.dotmatrix.fill" : (model.paused ? "pause.circle" : "printer.dotmatrix"))
+            MenuBarIcon(model: model)
         }
         .menuBarExtraStyle(.menu)
 
         Settings {
             SettingsView(model: model)
         }
+
+        Window("Welcome to Printkeep", id: WelcomeView.windowID) {
+            WelcomeView(model: model)
+        }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+    }
+}
+
+/// The menu bar icon. It's drawn at launch, so it also opens the welcome window on first run
+/// (a menu bar app has no other view on screen to do that from).
+struct MenuBarIcon: View {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: model.busy ? "printer.dotmatrix.fill" : (model.paused ? "pause.circle" : "printer.dotmatrix"))
+            .task { if !model.setupDone { openWindow(id: WelcomeView.windowID) } }
     }
 }
 
 struct MenuContent: View {
     @Bindable var model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Text(model.status)
+        if !model.setupDone {
+            Button("Finish Setup…") { openWindow(id: WelcomeView.windowID) }
+        }
         if !model.hasFolderAccess {
             Button("Grant Access in System Settings…") { model.openPrivacySettings() }
             Button("Check Again") { model.restartWatcher() }
@@ -60,7 +82,8 @@ struct MenuContent: View {
 
         SettingsLink { Text("Settings…") }
             .keyboardShortcut(",")
-        Button("Quit PrintSorter") { NSApp.terminate(nil) }
+        Button("Setup Guide…") { openWindow(id: WelcomeView.windowID) }
+        Button("Quit Printkeep") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }
@@ -92,7 +115,7 @@ struct SettingsView: View {
                     FolderRow(title: "App", path: $bambuPath, chooseApp: true)
                 }
                 Section {
-                    Toggle("Launch PrintSorter at login", isOn: $launchAtLogin)
+                    Toggle("Launch Printkeep at login", isOn: $launchAtLogin)
                         .onChange(of: launchAtLogin) { _, on in model.launchAtLogin = on }
                 }
             }

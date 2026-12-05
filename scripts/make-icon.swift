@@ -1,4 +1,4 @@
-// Draws the PrintSorter app icon and writes a macOS .iconset folder.
+// Draws the Printkeep app icon and writes a macOS .iconset folder.
 //   swift scripts/make-icon.swift <output.iconset>
 // Then: iconutil -c icns <output.iconset>
 // Design: a print nozzle laying down the last layer of an orange part that rises out of a folder,

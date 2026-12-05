@@ -3,4 +3,4 @@ build/
 .swiftpm/
 *.xcodeproj
 # Sample models are designers' licensed files: keep them local only
-Tests/PrintSorterTests/Fixtures/*.3mf
+Tests/PrintkeepTests/Fixtures/*.3mf

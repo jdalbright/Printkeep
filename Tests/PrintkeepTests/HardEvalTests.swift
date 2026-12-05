@@ -1,12 +1,12 @@
 import Foundation
 import Testing
-@testable import PrintSorterCore
+@testable import PrintkeepCore
 
 /// A harder, larger head-to-head eval than LiveAITests. Opt in; it makes ~150 calls per model:
-///   PRINTSORTER_HARD_EVAL=1 PRINTSORTER_OLLAMA_MODEL=gemma4:12b-mlx ANTHROPIC_API_KEY=... swift test --filter HardEvalTests
+///   PRINTKEEP_HARD_EVAL=1 PRINTKEEP_OLLAMA_MODEL=gemma4:12b-mlx ANTHROPIC_API_KEY=... swift test --filter HardEvalTests
 /// Covers the real library in ~/3D Prints (filed folder = expected category), custom folders, foreign-language
 /// titles, junk titles, ambiguous objects, name quality and run-to-run consistency.
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["PRINTSORTER_HARD_EVAL"] == "1"), .serialized)
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["PRINTKEEP_HARD_EVAL"] == "1"), .serialized)
 struct HardEvalTests {
     struct Case {
         var label: String
@@ -165,7 +165,7 @@ struct HardEvalTests {
     }
 
     @Test func ollama() async throws {
-        let model = ProcessInfo.processInfo.environment["PRINTSORTER_OLLAMA_MODEL"] ?? OllamaCategorizer.defaultModel
+        let model = ProcessInfo.processInfo.environment["PRINTKEEP_OLLAMA_MODEL"] ?? OllamaCategorizer.defaultModel
         let installed = try #require(await OllamaCategorizer.installedModels(), "Ollama is not running")
         try #require(installed.contains(model), "\(model) is not installed")
         await run(OllamaCategorizer(model: model))
@@ -173,6 +173,6 @@ struct HardEvalTests {
 
     @Test(.enabled(if: !(ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] ?? "").isEmpty)) func claude() async throws {
         let env = ProcessInfo.processInfo.environment
-        await run(ClaudeCategorizer(apiKey: env["ANTHROPIC_API_KEY"]!, model: env["PRINTSORTER_CLAUDE_MODEL"] ?? ClaudeCategorizer.defaultModel))
+        await run(ClaudeCategorizer(apiKey: env["ANTHROPIC_API_KEY"]!, model: env["PRINTKEEP_CLAUDE_MODEL"] ?? ClaudeCategorizer.defaultModel))
     }
 }

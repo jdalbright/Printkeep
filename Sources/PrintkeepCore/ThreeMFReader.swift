@@ -57,7 +57,7 @@ public enum ThreeMFReader {
     /// Give it a symlink with a plain name instead.
     static func withLiteralPath<T>(_ url: URL, _ body: (String) throws -> T) throws -> T {
         let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("PrintSorter-\(UUID().uuidString)", isDirectory: true)
+        let dir = fm.temporaryDirectory.appendingPathComponent("Printkeep-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: dir) }
         let link = dir.appendingPathComponent("archive.3mf")

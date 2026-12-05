@@ -1,6 +1,6 @@
 import AppKit
 import Observation
-import PrintSorterCore
+import PrintkeepCore
 import ServiceManagement
 import UserNotifications
 
@@ -46,8 +46,8 @@ final class AppModel {
         if Bundle.main.bundleIdentifier != nil {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         }
-        append("PrintSorter started")
-        restartWatcher()
+        append("Printkeep started")
+        if setupDone { restartWatcher() } else { status = "Finish setup to start sorting" }
         Task { await refreshAIStatus() }
     }
 
@@ -81,14 +81,24 @@ final class AppModel {
         case .claude: return hasKey ? "AI: Claude" : "AI: Claude (no API key set)"
         case .automatic:
             let chain = [hasKey ? "Claude" : nil, ollama].compactMap { $0 }
-            return chain.isEmpty ? "No AI available" : "AI: " + chain.joined(separator: " → ")
+            return chain.isEmpty ? "No AI set up: files go to Uncategorized" : "AI: " + chain.joined(separator: " → ")
         }
+    }
+
+    var setupDone: Bool { UserDefaults.standard.bool(forKey: SettingsKey.setupDone) }
+
+    /// Called by the welcome window. Starting the watcher is what makes macOS ask for folder access.
+    func finishSetup(launchAtLogin login: Bool) {
+        UserDefaults.standard.set(true, forKey: SettingsKey.setupDone)
+        launchAtLogin = login
+        restartWatcher()
     }
 
     // MARK: watching
 
     func restartWatcher() {
         watcher?.stop()
+        guard setupDone else { return }
         do {
             _ = try FileManager.default.contentsOfDirectory(atPath: watchURL.path)
             hasFolderAccess = true
@@ -202,6 +212,7 @@ final class AppModel {
 
     private func updateStatus(processing: URL? = nil) {
         if let processing { status = "Sorting \(processing.lastPathComponent)…" }
+        else if !setupDone { status = "Finish setup to start sorting" }
         else if !hasFolderAccess { status = "Needs permission to read \(watchURL.lastPathComponent)" }
         else if watcher == nil { status = "Not watching (check Settings)" }
         else if paused { status = "Paused" }
@@ -212,11 +223,11 @@ final class AppModel {
         let time = Date().formatted(date: .omitted, time: .standard)
         log.append("\(time)  \(line)")
         if log.count > 200 { log.removeFirst(log.count - 200) }
-        NSLog("PrintSorter: %@", line)
+        NSLog("Printkeep: %@", line)
         Self.writeLogFile("\(Date().ISO8601Format())  \(line)\n")
     }
 
-    static let logFile = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/PrintSorter.log")
+    static let logFile = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Printkeep.log")
 
     private static func writeLogFile(_ text: String) {
         let fm = FileManager.default

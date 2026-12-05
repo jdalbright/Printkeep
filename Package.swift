@@ -2,15 +2,15 @@
 import PackageDescription
 
 let package = Package(
-    name: "PrintSorter",
+    name: "Printkeep",
     platforms: [.macOS(.v26)],
     targets: [
-        .target(name: "PrintSorterCore", path: "Sources/PrintSorterCore"),
-        .executableTarget(name: "PrintSorter", dependencies: ["PrintSorterCore"], path: "Sources/PrintSorter"),
+        .target(name: "PrintkeepCore", path: "Sources/PrintkeepCore"),
+        .executableTarget(name: "Printkeep", dependencies: ["PrintkeepCore"], path: "Sources/Printkeep"),
         .testTarget(
-            name: "PrintSorterTests",
-            dependencies: ["PrintSorterCore"],
-            path: "Tests/PrintSorterTests",
+            name: "PrintkeepTests",
+            dependencies: ["PrintkeepCore"],
+            path: "Tests/PrintkeepTests",
             resources: [.copy("Fixtures")]
         ),
     ]

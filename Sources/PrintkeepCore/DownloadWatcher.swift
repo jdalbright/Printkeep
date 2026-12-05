@@ -12,7 +12,7 @@ public final class DownloadWatcher: @unchecked Sendable {
 
     public let folder: URL
     private let handler: Handler
-    private let queue = DispatchQueue(label: "PrintSorter.DownloadWatcher")
+    private let queue = DispatchQueue(label: "Printkeep.DownloadWatcher")
     private var source: DispatchSourceFileSystemObject?
     private var fd: Int32 = -1
     /// Files present when watching started, or already handed over: never handled (again).

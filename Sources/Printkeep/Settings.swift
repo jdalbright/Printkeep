@@ -1,6 +1,6 @@
 import Foundation
 import Security
-import PrintSorterCore
+import PrintkeepCore
 
 enum SettingsKey {
     static let libraryPath = "libraryPath"
@@ -12,6 +12,8 @@ enum SettingsKey {
     static let ollamaURL = "ollamaURL"
     static let bambuPath = "bambuPath"
     static let paused = "paused"
+    /// Set once the welcome window has been finished; nothing is watched before that.
+    static let setupDone = "setupDone"
 }
 
 enum Defaults {
@@ -26,13 +28,14 @@ enum Defaults {
         UserDefaults.standard.register(defaults: [
             SettingsKey.libraryPath: library,
             SettingsKey.watchPath: watch,
-            SettingsKey.autoOpen: true,
+            SettingsKey.autoOpen: FileManager.default.fileExists(atPath: bambu),
             SettingsKey.provider: AIProvider.automatic.rawValue,
             SettingsKey.claudeModel: claudeModel,
             SettingsKey.ollamaModel: ollamaModel,
             SettingsKey.ollamaURL: ollamaURL,
             SettingsKey.bambuPath: bambu,
             SettingsKey.paused: false,
+            SettingsKey.setupDone: false,
         ])
         // Older versions had "apple" and "openAI" providers; move anyone on those back to Automatic.
         let d = UserDefaults.standard
@@ -44,7 +47,7 @@ enum Defaults {
 
 /// The Anthropic API key lives in the login Keychain, not in UserDefaults.
 enum Keychain {
-    static let service = "PrintSorter.Anthropic"
+    static let service = "Printkeep.Anthropic"
     static let account = "api-key"
 
     static func read() -> String? {

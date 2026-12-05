@@ -1,6 +1,6 @@
-# PrintSorter
+# Printkeep
 
-A menu bar app that watches `~/Downloads` for new `.3mf` files, files each one into a library and opens it in Bambu Studio.
+**Your 3D-print downloads, filed for you.** Printkeep is a small Mac menu bar app. Download a `.3mf` from MakerWorld, Printables or anywhere else, and Printkeep reads what's inside, picks a category, gives it a clean name and files it into your library, with its preview picture as the folder icon.
 
 ```
 ~/3D Prints/
@@ -8,46 +8,69 @@ A menu bar app that watches `~/Downloads` for new `.3mf` files, files each one i
     Grinch Christmas Directional Sign/
       boost.3mf
       thumbnail.png   (also used as the folder's Finder icon)
-      info.md         (designer, license, profile, description)
+      info.md         (designer, license, print profile, description)
+  Organization & Storage/
+    Cable Management Box/
+      ...
 ```
-
-## How it works
-1. It notices a new `.3mf` in Downloads and waits until the download has finished.
-2. It reads the title, designer, description and thumbnail that are stored inside the 3MF.
-3. An AI picks a category and tidies the name. In Automatic mode it tries these in order and uses the first one that works:
-   1. **Claude** (`claude-haiku-5-5`): needs an Anthropic API key. The most accurate: 73/73 on the harder test set, about 1 second per file, roughly $0.0001 per file.
-   2. **Ollama** with `gemma4:12b-mlx`: the local, free backup when there's no key, no internet or an API error. 67/73 on the harder test set (it tends to file holiday items by what they do), about 2 seconds per file, loads in a few seconds and uses about 10 GB of memory. Switch models in Settings → AI.
-
-   If none of them work, the file goes to `Uncategorized`. If the AI's name contains words that aren't in the title, the app uses a rule-based cleanup of the title instead.
-4. The file is moved to `<Library>/<Category>/<Name>/`. Another print profile of the same design goes into the same folder. A file that is already in your library is not filed again: the download is moved to Trash and the existing copy is opened.
-5. The file opens in Bambu Studio.
-
-.3mf files that were already in Downloads when the app started are left alone. To sort them, choose **Sort .3mf Files Already in Downloads** from the menu.
 
 ## Install
-```sh
-./scripts/build-app.sh     # builds and installs ~/Applications/PrintSorter.app
-open ~/Applications/PrintSorter.app
-```
-The first time it runs, macOS asks for permission to access your Downloads folder. Click **Allow**. Then open **Settings… → Launch PrintSorter at login**.
+Printkeep needs macOS 26 or later, on Apple Silicon or Intel.
 
-The app has no developer certificate, so macOS asks for that permission again after each rebuild. If the menu says "Needs permission…", use its **Grant Access** button. The log is at `~/Library/Logs/PrintSorter.log`.
+1. Download `Printkeep-<version>.dmg` from the [latest release](../../releases/latest).
+2. Open it and drag **Printkeep** into **Applications**.
+3. Open Printkeep. This beta isn't signed by Apple yet, so macOS will say it can't check it for malware. Click **Done**, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only need to do this once.
+4. The welcome window walks you through setup: where your library lives, which folder to watch, AI and launch at login. When macOS asks to let Printkeep access your Downloads folder, click **Allow**.
+
+Printkeep lives in the menu bar (the printer icon), not the Dock.
+
+## How it works
+1. It notices a new `.3mf` in your Downloads folder and waits until the download has finished.
+2. It reads the title, designer, description, print profile and preview picture stored inside the file.
+3. An AI picks a category and tidies the name. Your own category folders are used when they fit, so a "Gridfinity" or "Warhammer" folder you make will be used for matching models.
+4. The file is moved to `<Library>/<Category>/<Name>/`. Another print profile of the same design goes into the same folder. A file that's already in your library isn't filed twice: the new download goes to the Trash and the existing copy opens instead.
+5. If you like, the file opens in Bambu Studio (or whatever app opens `.3mf` files on your Mac).
+
+Files that were already in Downloads before Printkeep started are left alone. To sort them, choose **Sort .3mf Files Already in Downloads** from the menu.
+
+## AI and privacy
+Printkeep works best with **Claude** (`claude-haiku-5-5`). You need your own [Anthropic API key](https://platform.claude.com/settings/keys); it's stored in your Mac's Keychain. Sorting costs about **$0.0001 per file**, so a thousand downloads cost about ten cents, billed to your key.
+
+Only text is sent to Anthropic: the model's title, designer, description, print profile name and the names of your category folders. The file itself never leaves your Mac.
+
+Other options, in **Settings → AI**:
+- **Ollama** runs an AI model entirely on your Mac, free and offline. Install [Ollama](https://ollama.com), then run `ollama pull gemma4:12b-mlx` (a 7.7 GB download that uses about 10 GB of memory while running). In Automatic mode, Printkeep uses Claude first and falls back to Ollama when there's no key or no internet.
+- **Off**: everything goes to `Uncategorized`, with a name cleaned up by simple rules.
+
+On a test set of 73 real and tricky titles, Claude filed all 73 correctly and Ollama with `gemma4:12b-mlx` filed 67.
 
 ## Settings
-- **General**: the library folder, the watched folder, the Bambu Studio app, whether files open automatically, and launch at login.
-- **AI**: Automatic, Ollama only, Claude only, or off. You can also choose the Ollama model and server. Also the Anthropic API key, which is kept in your Keychain, and the Claude model (default `claude-haiku-5-5`). Only text is sent to Anthropic, never the file.
-- **Activity**: a log of what happened to each file.
+- **General**: the library folder, the watched folder, opening files in Bambu Studio, and launch at login.
+- **AI**: which AI to use, your Anthropic API key and model, and the Ollama model and server.
+- **Activity**: what happened to each file. The full log is at `~/Library/Logs/Printkeep.log`.
 
-## Development
+## Building from source
+Requires Xcode 26 or the Swift 6.2 toolchain.
+
 ```sh
-swift test   # parser, naming, organizer and watcher tests
+./scripts/build-app.sh       # development build, installs ~/Applications/Printkeep.app
+./scripts/release.sh 1.0.0   # universal release build in build/release/Printkeep-1.0.0.dmg
+swift test                   # parser, naming, organizer and watcher tests
+```
 
-# Compare AI backends on 16 typical titles (slow, opt-in):
-PRINTSORTER_EVAL=1 swift test --filter LiveAITests
-PRINTSORTER_EVAL=1 PRINTSORTER_OLLAMA_MODEL=gemma4:26b swift test --filter LiveAITests
-PRINTSORTER_EVAL=1 ANTHROPIC_API_KEY=... swift test --filter LiveAITests/claude
+`release.sh` signs and notarizes the app when `SIGN_IDENTITY` and `NOTARY_PROFILE` are set; see the comments at the top of the script.
+
+### AI evals (opt-in, slow)
+```sh
+# 16 typical titles:
+PRINTKEEP_EVAL=1 swift test --filter LiveAITests
+PRINTKEEP_EVAL=1 PRINTKEEP_OLLAMA_MODEL=gemma4:26b swift test --filter LiveAITests
+PRINTKEEP_EVAL=1 ANTHROPIC_API_KEY=... swift test --filter LiveAITests/claude
 
 # Harder head-to-head on ~73 cases, including everything in ~/3D Prints (a few minutes):
-PRINTSORTER_HARD_EVAL=1 PRINTSORTER_OLLAMA_MODEL=gemma4:12b-mlx ANTHROPIC_API_KEY=... swift test --filter HardEvalTests
+PRINTKEEP_HARD_EVAL=1 PRINTKEEP_OLLAMA_MODEL=gemma4:12b-mlx ANTHROPIC_API_KEY=... swift test --filter HardEvalTests
 ```
-The test fixtures in `Tests/PrintSorterTests/Fixtures/*.3mf` are copies of downloaded models. They are kept out of git because they are the designers' licensed files.
+The test fixtures in `Tests/PrintkeepTests/Fixtures/*.3mf` are copies of downloaded models. They're kept out of git because they're the designers' licensed files; the tests that need them are skipped when they're missing.
+
+## License
+[MIT](LICENSE)

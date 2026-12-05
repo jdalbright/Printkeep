@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PrintSorterCore
+@testable import PrintkeepCore
 
 /// The .3mf fixtures are designers' licensed files, kept out of git. Tests that need them are skipped when they're missing.
 let fixturesAvailable = ["boost", "cipher"].allSatisfy {
@@ -14,7 +14,7 @@ func fixture(_ name: String) throws -> URL {
 }
 
 func tempDir() throws -> URL {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("PrintSorterTests-\(UUID().uuidString)")
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("PrintkeepTests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
 }
@@ -236,10 +236,10 @@ actor Seen {
 }
 
 /// Live comparison of the AI backends on typical titles. Opt in, because it is slow:
-///   PRINTSORTER_EVAL=1 swift test --filter LiveAITests
-///   PRINTSORTER_EVAL=1 PRINTSORTER_OLLAMA_MODEL=gemma4:26b swift test --filter LiveAITests
-///   PRINTSORTER_EVAL=1 ANTHROPIC_API_KEY=... swift test --filter LiveAITests/claude
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["PRINTSORTER_EVAL"] == "1"), .serialized)
+///   PRINTKEEP_EVAL=1 swift test --filter LiveAITests
+///   PRINTKEEP_EVAL=1 PRINTKEEP_OLLAMA_MODEL=gemma4:26b swift test --filter LiveAITests
+///   PRINTKEEP_EVAL=1 ANTHROPIC_API_KEY=... swift test --filter LiveAITests/claude
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["PRINTKEEP_EVAL"] == "1"), .serialized)
 struct LiveAITests {
     /// title, description, acceptable categories
     static let cases: [(String, String?, Set<String>)] = [
@@ -276,15 +276,15 @@ struct LiveAITests {
         #expect(correct >= minimum)
     }
 
-    /// Needs ANTHROPIC_API_KEY. PRINTSORTER_CLAUDE_MODEL picks another model.
+    /// Needs ANTHROPIC_API_KEY. PRINTKEEP_CLAUDE_MODEL picks another model.
     @Test(.enabled(if: !(ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] ?? "").isEmpty)) func claude() async throws {
         let env = ProcessInfo.processInfo.environment
-        let model = env["PRINTSORTER_CLAUDE_MODEL"] ?? ClaudeCategorizer.defaultModel
+        let model = env["PRINTKEEP_CLAUDE_MODEL"] ?? ClaudeCategorizer.defaultModel
         try await evaluate(ClaudeCategorizer(apiKey: env["ANTHROPIC_API_KEY"]!, model: model), minimum: 13)
     }
 
     @Test func ollama() async throws {
-        let model = ProcessInfo.processInfo.environment["PRINTSORTER_OLLAMA_MODEL"] ?? OllamaCategorizer.defaultModel
+        let model = ProcessInfo.processInfo.environment["PRINTKEEP_OLLAMA_MODEL"] ?? OllamaCategorizer.defaultModel
         let installed = try #require(await OllamaCategorizer.installedModels(), "Ollama is not running")
         try #require(installed.contains(model), "\(model) is not installed")
         try await evaluate(OllamaCategorizer(model: model), minimum: 13)
