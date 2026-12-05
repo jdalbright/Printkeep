@@ -1,0 +1,184 @@
+import AppKit
+import PrintSorterCore
+import SwiftUI
+
+@main
+struct PrintSorterApp: App {
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        MenuBarExtra {
+            MenuContent(model: model)
+        } label: {
+            Image(systemName: model.busy ? "printer.dotmatrix.fill" : (model.paused ? "pause.circle" : "printer.dotmatrix"))
+        }
+        .menuBarExtraStyle(.menu)
+
+        Settings {
+            SettingsView(model: model)
+        }
+    }
+}
+
+struct MenuContent: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Text(model.status)
+        if !model.hasFolderAccess {
+            Button("Grant Access in System Settings…") { model.openPrivacySettings() }
+            Button("Check Again") { model.restartWatcher() }
+        }
+        Text(model.aiDescription)
+            .task { await model.refreshAIStatus() }
+
+        Divider()
+
+        if model.recent.isEmpty {
+            Text("No imports yet")
+        } else {
+            Section("Recent imports") {
+                ForEach(model.recent) { r in
+                    Button("\(r.name)  —  \(r.category)\(r.duplicate ? " (duplicate)" : "")") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.path)])
+                    }
+                }
+                Button("Clear List") { model.clearRecent() }
+            }
+        }
+
+        Divider()
+
+        Button("Open 3D Prints Library") {
+            try? FileManager.default.createDirectory(at: model.libraryURL, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(model.libraryURL)
+        }
+        Button("Sort .3mf Files Already in \(model.watchURL.lastPathComponent)") { model.sortExisting() }
+        Toggle("Pause Watching", isOn: $model.paused)
+
+        Divider()
+
+        SettingsLink { Text("Settings…") }
+            .keyboardShortcut(",")
+        Button("Quit PrintSorter") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+}
+
+struct SettingsView: View {
+    @Bindable var model: AppModel
+    @AppStorage(SettingsKey.libraryPath) private var libraryPath = ""
+    @AppStorage(SettingsKey.watchPath) private var watchPath = ""
+    @AppStorage(SettingsKey.autoOpen) private var autoOpen = true
+    @AppStorage(SettingsKey.provider) private var provider = AIProvider.automatic.rawValue
+    @AppStorage(SettingsKey.claudeModel) private var claudeModel = ""
+    @AppStorage(SettingsKey.ollamaModel) private var ollamaModel = ""
+    @AppStorage(SettingsKey.ollamaURL) private var ollamaURL = ""
+    @AppStorage(SettingsKey.bambuPath) private var bambuPath = ""
+    @State private var apiKey = Keychain.read() ?? ""
+    @State private var launchAtLogin = false
+
+    var body: some View {
+        TabView {
+            Form {
+                Section("Folders") {
+                    FolderRow(title: "Library", path: $libraryPath)
+                    FolderRow(title: "Watch for downloads in", path: $watchPath)
+                        .onChange(of: watchPath) { model.restartWatcher() }
+                }
+                Section("Bambu Studio") {
+                    Toggle("Open each sorted file in Bambu Studio", isOn: $autoOpen)
+                    FolderRow(title: "App", path: $bambuPath, chooseApp: true)
+                }
+                Section {
+                    Toggle("Launch PrintSorter at login", isOn: $launchAtLogin)
+                        .onChange(of: launchAtLogin) { _, on in model.launchAtLogin = on }
+                }
+            }
+            .formStyle(.grouped)
+            .tabItem { Label("General", systemImage: "gear") }
+
+            Form {
+                Section {
+                    Picker("Categorize with", selection: $provider) {
+                        ForEach(AIProvider.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                    Text("Automatic tries each AI in order and uses the first one that works. If none work, the file goes to Uncategorized.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Ollama (local)") {
+                    if let models = model.ollamaModels {
+                        Picker("Model", selection: $ollamaModel) {
+                            ForEach(Array(Set(models + [ollamaModel])).sorted(), id: \.self) { Text($0).tag($0) }
+                        }
+                        if !model.ollamaReady {
+                            Text("\(ollamaModel) isn't installed. Run: ollama pull \(ollamaModel)")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    } else {
+                        TextField("Model", text: $ollamaModel)
+                        Text("Ollama isn't running at \(ollamaURL). Open the Ollama app to use it.")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                    TextField("Server", text: $ollamaURL)
+                    Text("Bigger models are more accurate but use more memory and take longer to load for the first file.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Claude (backup)") {
+                    SecureField("Anthropic API key", text: $apiKey)
+                        .onSubmit { Keychain.save(apiKey) }
+                        .onChange(of: apiKey) { Keychain.save(apiKey) }
+                    TextField("Model", text: $claudeModel)
+                    Text("Only the model's title, designer and description text are sent, never the file.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            .task(id: ollamaURL) { await model.refreshAIStatus() }
+            .tabItem { Label("AI", systemImage: "sparkles") }
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(model.log.enumerated()), id: \.offset) { i, line in
+                            Text(line).font(.system(.caption, design: .monospaced)).textSelection(.enabled).id(i)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                }
+                .onAppear { proxy.scrollTo(model.log.count - 1) }
+            }
+            .tabItem { Label("Activity", systemImage: "list.bullet.rectangle") }
+        }
+        .frame(width: 540, height: 520)
+        .onAppear {
+            launchAtLogin = model.launchAtLogin
+            NSApp.activate()
+        }
+    }
+}
+
+struct FolderRow: View {
+    let title: String
+    @Binding var path: String
+    var chooseApp = false
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack {
+                Text((path as NSString).abbreviatingWithTildeInPath)
+                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                Button("Choose…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = !chooseApp
+                    panel.canChooseFiles = chooseApp
+                    panel.canCreateDirectories = !chooseApp
+                    if chooseApp { panel.allowedContentTypes = [.application] }
+                    panel.directoryURL = URL(fileURLWithPath: path).deletingLastPathComponent()
+                    if panel.runModal() == .OK, let url = panel.url { path = url.path }
+                }
+            }
+        }
+    }
+}

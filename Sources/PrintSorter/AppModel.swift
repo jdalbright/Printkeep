@@ -1,0 +1,236 @@
+import AppKit
+import Observation
+import PrintSorterCore
+import ServiceManagement
+import UserNotifications
+
+struct ImportRecord: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var category: String
+    var path: String
+    var date: Date
+    var duplicate: Bool
+}
+
+@MainActor @Observable
+final class AppModel {
+    private(set) var recent: [ImportRecord] = []
+    private(set) var status = "Starting…"
+    private(set) var busy = false
+    private(set) var log: [String] = []
+    /// False when macOS hasn't given us permission to list the watched folder.
+    private(set) var hasFolderAccess = true
+
+    var paused: Bool {
+        didSet {
+            UserDefaults.standard.set(paused, forKey: SettingsKey.paused)
+            watcher?.isPaused = paused
+            updateStatus()
+        }
+    }
+
+    private var watcher: DownloadWatcher?
+    /// Files are processed one at a time, in order.
+    private var queue: [URL] = []
+
+    private let recentKey = "recentImports"
+
+    init() {
+        Defaults.register()
+        paused = UserDefaults.standard.bool(forKey: SettingsKey.paused)
+        if let data = UserDefaults.standard.data(forKey: recentKey),
+           let saved = try? JSONDecoder().decode([ImportRecord].self, from: data) {
+            recent = saved
+        }
+        if Bundle.main.bundleIdentifier != nil {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+        append("PrintSorter started")
+        restartWatcher()
+        Task { await refreshAIStatus() }
+    }
+
+    // MARK: settings accessors
+
+    var libraryURL: URL { URL(fileURLWithPath: UserDefaults.standard.string(forKey: SettingsKey.libraryPath) ?? Defaults.library) }
+    var watchURL: URL { URL(fileURLWithPath: UserDefaults.standard.string(forKey: SettingsKey.watchPath) ?? Defaults.watch) }
+
+    /// Models installed in Ollama, or nil if Ollama isn't running. Refreshed by `refreshAIStatus()`.
+    private(set) var ollamaModels: [String]?
+
+    var ollamaModel: String { UserDefaults.standard.string(forKey: SettingsKey.ollamaModel) ?? Defaults.ollamaModel }
+    var ollamaURL: String { UserDefaults.standard.string(forKey: SettingsKey.ollamaURL) ?? Defaults.ollamaURL }
+
+    /// True when Ollama is running and has the chosen model.
+    var ollamaReady: Bool { ollamaModels?.contains(where: { $0 == ollamaModel || $0 == ollamaModel + ":latest" }) == true }
+
+    func refreshAIStatus() async {
+        ollamaModels = await OllamaCategorizer.installedModels(baseURL: ollamaURL)
+    }
+
+    var aiDescription: String {
+        let provider = AIProvider(rawValue: UserDefaults.standard.string(forKey: SettingsKey.provider) ?? "") ?? .automatic
+        let hasKey = !(Keychain.read() ?? "").isEmpty
+        let ollama = ollamaReady ? "Ollama \(ollamaModel)" : nil
+        switch provider {
+        case .off: return "AI off"
+        case .ollama:
+            if let ollama { return "AI: \(ollama)" }
+            return ollamaModels == nil ? "AI: Ollama isn't running" : "AI: \(ollamaModel) not installed in Ollama"
+        case .claude: return hasKey ? "AI: Claude" : "AI: Claude (no API key set)"
+        case .automatic:
+            let chain = [ollama, hasKey ? "Claude" : nil].compactMap { $0 }
+            return chain.isEmpty ? "No AI available" : "AI: " + chain.joined(separator: " → ")
+        }
+    }
+
+    // MARK: watching
+
+    func restartWatcher() {
+        watcher?.stop()
+        do {
+            _ = try FileManager.default.contentsOfDirectory(atPath: watchURL.path)
+            hasFolderAccess = true
+        } catch {
+            hasFolderAccess = false
+            append("No permission to read \(watchURL.path): \(error.localizedDescription)")
+        }
+        let w = DownloadWatcher(folder: watchURL) { [weak self] url in
+            await self?.enqueue(url)
+        }
+        w.isPaused = paused
+        do {
+            try w.start()
+            watcher = w
+        } catch {
+            watcher = nil
+            append("Can't watch \(watchURL.path): \(error.localizedDescription)")
+        }
+        updateStatus()
+    }
+
+    /// Sorts the .3mf files already sitting in the watched folder.
+    func sortExisting() {
+        let files = DownloadWatcher(folder: watchURL, handler: { _ in }).currentCandidates()
+        if files.isEmpty { append("No .3mf files in \(watchURL.lastPathComponent)") }
+        for f in files where ThreeMFReader.isCompleteArchive(f) { enqueue(f) }
+    }
+
+    func enqueue(_ url: URL) {
+        guard !queue.contains(url) else { return }
+        queue.append(url)
+        if !busy { Task { await drain() } }
+    }
+
+    private func drain() async {
+        busy = true
+        while !queue.isEmpty {
+            let url = queue.removeFirst()
+            updateStatus(processing: url)
+            await process(url)
+        }
+        busy = false
+        updateStatus()
+    }
+
+    private func process(_ url: URL) async {
+        let defaults = UserDefaults.standard
+        let provider = AIProvider(rawValue: defaults.string(forKey: SettingsKey.provider) ?? "") ?? .automatic
+        let chain = CategorizerChain.make(provider: provider, ollamaModel: ollamaModel, ollamaURL: ollamaURL,
+                                          claudeKey: Keychain.read(),
+                                          claudeModel: defaults.string(forKey: SettingsKey.claudeModel) ?? Defaults.claudeModel)
+        let processor = Processor(organizer: LibraryOrganizer(root: libraryURL), chain: chain)
+        do {
+            let outcome = try await processor.process(url) { [weak self] msg in
+                Task { @MainActor in self?.append(msg) }
+            }
+            if outcome.kind == .filed { setFolderIcon(outcome.folderURL) }
+            let record = ImportRecord(name: outcome.name, category: outcome.category, path: outcome.fileURL.path,
+                                      date: Date(), duplicate: outcome.kind == .duplicate)
+            remember(record)
+            append(outcome.kind == .duplicate
+                   ? "Already in library: \(outcome.name), opening the existing copy"
+                   : "Filed \(outcome.name) → \(outcome.category)")
+            notify(title: outcome.kind == .duplicate ? "Already in your library" : "Filed in \(outcome.category)",
+                   body: outcome.name)
+            if defaults.bool(forKey: SettingsKey.autoOpen) {
+                try await BambuLauncher.open(outcome.fileURL, appPath: defaults.string(forKey: SettingsKey.bambuPath) ?? Defaults.bambu)
+            }
+        } catch {
+            append("Couldn't sort \(url.lastPathComponent): \(error.localizedDescription)")
+            notify(title: "Couldn't sort \(url.lastPathComponent)", body: error.localizedDescription)
+        }
+    }
+
+    private func setFolderIcon(_ folder: URL) {
+        let thumb = folder.appendingPathComponent("thumbnail.png")
+        guard let image = NSImage(contentsOf: thumb) else { return }
+        NSWorkspace.shared.setIcon(image, forFile: folder.path, options: [])
+    }
+
+    private func remember(_ record: ImportRecord) {
+        recent.insert(record, at: 0)
+        recent = Array(recent.prefix(10))
+        if let data = try? JSONEncoder().encode(recent) { UserDefaults.standard.set(data, forKey: recentKey) }
+    }
+
+    func clearRecent() {
+        recent = []
+        UserDefaults.standard.removeObject(forKey: recentKey)
+    }
+
+    // MARK: misc
+
+    private func updateStatus(processing: URL? = nil) {
+        if let processing { status = "Sorting \(processing.lastPathComponent)…" }
+        else if !hasFolderAccess { status = "Needs permission to read \(watchURL.lastPathComponent)" }
+        else if watcher == nil { status = "Not watching (check Settings)" }
+        else if paused { status = "Paused" }
+        else { status = "Watching \(watchURL.lastPathComponent)" }
+    }
+
+    private func append(_ line: String) {
+        let time = Date().formatted(date: .omitted, time: .standard)
+        log.append("\(time)  \(line)")
+        if log.count > 200 { log.removeFirst(log.count - 200) }
+        NSLog("PrintSorter: %@", line)
+        Self.writeLogFile("\(Date().ISO8601Format())  \(line)\n")
+    }
+
+    static let logFile = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/PrintSorter.log")
+
+    private static func writeLogFile(_ text: String) {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: logFile.path) { fm.createFile(atPath: logFile.path, contents: nil) }
+        guard let h = try? FileHandle(forWritingTo: logFile) else { return }
+        defer { try? h.close() }
+        _ = try? h.seekToEnd()
+        try? h.write(contentsOf: Data(text.utf8))
+    }
+
+    func openPrivacySettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+    }
+
+    private func notify(title: String, body: String) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
+    // MARK: login item
+
+    var launchAtLogin: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            do {
+                if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            } catch {
+                append("Launch at login: \(error.localizedDescription)")
+            }
+        }
+    }
+}

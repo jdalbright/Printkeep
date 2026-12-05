@@ -1,0 +1,295 @@
+import Foundation
+
+public struct CategoryResult: Sendable, Equatable {
+    public var category: String
+    public var cleanName: String
+    public var source: String
+
+    public init(category: String, cleanName: String, source: String) {
+        self.category = category
+        self.cleanName = cleanName
+        self.source = source
+    }
+}
+
+public protocol Categorizer: Sendable {
+    var name: String { get }
+    func categorize(_ info: ModelInfo, existing: [String]) async throws -> CategoryResult
+}
+
+public enum AIProvider: String, CaseIterable, Sendable, Identifiable {
+    case automatic, ollama, claude, off
+    public var id: String { rawValue }
+    public var label: String {
+        switch self {
+        case .automatic: "Automatic (Ollama, then Claude)"
+        case .ollama: "Ollama only"
+        case .claude: "Claude only"
+        case .off: "Off (everything goes to Uncategorized)"
+        }
+    }
+}
+
+public enum Categories {
+    public static let fallback = "Uncategorized"
+
+    /// Starting set offered to the AI, with a hint for each. It may reuse any folder already in the library too.
+    public static let described: [(String, String)] = [
+        ("Holiday", "Christmas, Halloween, Easter and other seasonal items"),
+        ("Toys & Games", "toys, articulated/flexi creatures, board games, dice towers, puzzles"),
+        ("Model Kits", "multi-part kits you assemble, scale models"),
+        ("Figures & Miniatures", "statues of characters, busts, tabletop minis"),
+        ("Home Decor", "purely decorative items: vases, wall art, ornaments"),
+        ("Household", "useful things around the house: hooks, hangers, bathroom, cleaning"),
+        ("Kitchen", "anything for food, cooking, spices, utensils, drawers in the kitchen"),
+        ("Organization & Storage", "bins, boxes, Gridfinity, drawer organizers, racks"),
+        ("Tools", "hand-tool accessories, jigs, workshop aids"),
+        ("Gadgets & Tech", "electronics cases, phone/tablet accessories, cable gadgets"),
+        ("Desk & Office", "desk stands, cable clips, pen holders, monitor accessories"),
+        ("Garden & Outdoor", "planters, plant pots, garden and camping items"),
+        ("Fashion & Jewelry", "wearable accessories, jewelry, buckles"),
+        ("Pets", "anything for animals: bowls, feeders, toys, cat/dog accessories"),
+        ("Cosplay & Props", "helmets, masks, armor, replica props"),
+        ("Vehicles", "car, bike and drone parts or accessories"),
+        ("Art & Sculpture", "abstract sculptures, lithophanes, artistic pieces"),
+        ("Education", "teaching models, science and math aids"),
+        ("Printer Parts & Upgrades", "parts and mods for 3D printers, AMS, filament handling"),
+        ("Signs & Plaques", "signs, name plates, plaques, keychains with text"),
+        ("Fidgets", "fidget spinners, clickers, sensory toys"),
+        ("Functional Parts", "brackets, mounts, replacement parts, mechanical pieces"),
+    ]
+    public static var suggested: [String] { described.map(\.0) }
+
+    static func prompt(for info: ModelInfo, existing: [String]) -> String {
+        var p = """
+        A 3D printing model has been downloaded. Choose the best category folder for it and give it a clean, short name.
+
+        Title: \(info.title)
+        """
+        if let d = info.designer { p += "\nDesigner: \(d)" }
+        if let profile = info.profileTitle { p += "\nPrint profile: \(profile)" }
+        if let desc = info.description {
+            p += "\nDescription: \(String(desc.prefix(600)))"
+        }
+        let extra = existing.filter { e in !suggested.contains { $0.caseInsensitiveCompare(e) == .orderedSame } && e != fallback }
+        p += "\n\nCategories (pick the most specific one that fits what the object is FOR):\n"
+        p += described.map { "- \($0.0): \($0.1)" }.joined(separator: "\n")
+        if !extra.isEmpty { p += "\n" + extra.map { "- \($0): (your own folder)" }.joined(separator: "\n") }
+        p += """
+
+
+        Category rules:
+        - Use one of the categories above. Only invent a new one if none fit; keep it 1-3 words in Title Case.
+        - If the title is meaningless (random letters, just a file name) and there is no description, use "\(fallback)".
+
+        Name rules:
+        - Keep the real name of the object, spelled exactly as in the title (e.g. "Grinch Christmas Directional Sign").
+        - Remove printer models, AMS/multi-color notes, "multipart", "remix", version numbers, file jargon and emoji.
+        - Do not add words that are not in the title. Title Case, at most 60 characters.
+        """
+        return p
+    }
+
+    static let unknownWords: Set<String> = ["unknown", "other", "misc", "miscellaneous", "none", "n/a", "uncategorized", "unsorted"]
+
+    /// Matches the library's spelling of a category, maps "Unknown"-style answers to Uncategorized,
+    /// and rejects AI names that contain words the title never had (e.g. misspellings).
+    static func normalize(_ result: CategoryResult, existing: [String], info: ModelInfo) -> CategoryResult {
+        var r = result
+        let cat = r.category.trimmed
+        if cat.isEmpty || unknownWords.contains(cat.lowercased()) {
+            r.category = fallback
+        } else if let match = (existing + suggested).first(where: { $0.caseInsensitiveCompare(cat) == .orderedSame }) {
+            r.category = match
+        } else {
+            r.category = cat
+        }
+        let name = r.cleanName.trimmed
+        r.cleanName = name.isEmpty || !nameIsFaithful(name, to: info) ? NameCleaner.clean(info.title) : name
+        return r
+    }
+
+    /// Every word in the AI's name must appear in the title (or description).
+    static func nameIsFaithful(_ name: String, to info: ModelInfo) -> Bool {
+        let source = (info.title + " " + (info.description ?? "")).lowercased()
+        let sourceWords = Set(words(source))
+        return words(name.lowercased()).allSatisfy { $0.count < 3 || sourceWords.contains($0) || source.contains($0) }
+    }
+
+    static func words(_ s: String) -> [String] {
+        s.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+}
+
+// MARK: - Ollama (local models)
+
+public struct OllamaCategorizer: Categorizer {
+    public var name: String { "Ollama (\(model))" }
+    public static let defaultURL = "http://localhost:11434"
+    public static let defaultModel = "gemma4:e4b"
+    let baseURL: URL
+    let model: String
+    /// How long Ollama keeps the model in memory after a request.
+    let keepAlive: String
+
+    public init(baseURL: String = defaultURL, model: String = defaultModel, keepAlive: String = "10m") {
+        self.baseURL = URL(string: baseURL.trimmed.isEmpty ? Self.defaultURL : baseURL.trimmed)!
+        self.model = model.trimmed.isEmpty ? Self.defaultModel : model.trimmed
+        self.keepAlive = keepAlive
+    }
+
+    public func categorize(_ info: ModelInfo, existing: [String]) async throws -> CategoryResult {
+        let body: [String: Any] = [
+            "model": model,
+            "stream": false,
+            "think": false,
+            "keep_alive": keepAlive,
+            "options": ["temperature": 0],
+            "format": [
+                "type": "object",
+                "properties": ["category": ["type": "string"], "cleanName": ["type": "string"]],
+                "required": ["category", "cleanName"],
+            ],
+            "messages": [
+                ["role": "system", "content": "You organize a library of downloaded 3D printing files into folders."],
+                ["role": "user", "content": Categories.prompt(for: info, existing: existing)],
+            ],
+        ]
+        var req = URLRequest(url: baseURL.appendingPathComponent("api/chat"))
+        req.httpMethod = "POST"
+        // Large models can take a minute or more to load into memory the first time.
+        req.timeoutInterval = 240
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            let msg = String(decoding: data.prefix(300), as: UTF8.self)
+            throw NSError(domain: "Ollama", code: (resp as? HTTPURLResponse)?.statusCode ?? -1,
+                          userInfo: [NSLocalizedDescriptionKey: "Ollama request failed: \(msg)"])
+        }
+        struct Chat: Decodable { struct Msg: Decodable { let content: String }; let message: Msg }
+        struct Payload: Decodable { let category: String; let cleanName: String }
+        let content = try JSONDecoder().decode(Chat.self, from: data).message.content
+        let payload = try JSONDecoder().decode(Payload.self, from: Data(content.utf8))
+        return CategoryResult(category: payload.category, cleanName: payload.cleanName, source: name)
+    }
+
+    /// Names of models installed in Ollama, or nil if Ollama isn't running.
+    public static func installedModels(baseURL: String = defaultURL) async -> [String]? {
+        guard let url = URL(string: (baseURL.trimmed.isEmpty ? defaultURL : baseURL.trimmed) + "/api/tags") else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 2
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        struct Tags: Decodable { struct M: Decodable { let name: String }; let models: [M] }
+        return (try? JSONDecoder().decode(Tags.self, from: data))?.models.map(\.name)
+    }
+}
+
+// MARK: - Claude (cloud backup)
+
+public struct ClaudeCategorizer: Categorizer {
+    public let name = "Claude"
+    public static let defaultModel = "claude-haiku-5-5"
+    let apiKey: String
+    let model: String
+
+    public init(apiKey: String, model: String = defaultModel) {
+        self.apiKey = apiKey
+        self.model = model.trimmed.isEmpty ? Self.defaultModel : model.trimmed
+    }
+
+    public func categorize(_ info: ModelInfo, existing: [String]) async throws -> CategoryResult {
+        let schema: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "category": ["type": "string"],
+                "cleanName": ["type": "string"],
+            ],
+            "required": ["category", "cleanName"],
+            "additionalProperties": false,
+        ]
+        let body: [String: Any] = [
+            "model": model,
+            "max_tokens": 2048,
+            "system": "You organize a library of downloaded 3D printing files into folders.",
+            "messages": [
+                ["role": "user", "content": Categories.prompt(for: info, existing: existing)],
+            ],
+            // Low effort is plenty for picking a folder; the schema guarantees parseable JSON.
+            "output_config": [
+                "effort": "low",
+                "format": ["type": "json_schema", "schema": schema],
+            ],
+        ]
+        var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            let msg = String(decoding: data.prefix(300), as: UTF8.self)
+            throw NSError(domain: "Claude", code: (resp as? HTTPURLResponse)?.statusCode ?? -1,
+                          userInfo: [NSLocalizedDescriptionKey: "Claude request failed: \(msg)"])
+        }
+        struct Message: Decodable {
+            struct Block: Decodable { let type: String; let text: String? }
+            let content: [Block]
+            let stop_reason: String?
+        }
+        struct Payload: Decodable { let category: String; let cleanName: String }
+        let message = try JSONDecoder().decode(Message.self, from: data)
+        guard message.stop_reason == "end_turn" else {
+            throw NSError(domain: "Claude", code: -3,
+                          userInfo: [NSLocalizedDescriptionKey: "Claude stopped early (\(message.stop_reason ?? "unknown"))"])
+        }
+        // Thinking blocks may come first; the answer is the text block.
+        guard let text = message.content.first(where: { $0.type == "text" })?.text else {
+            throw NSError(domain: "Claude", code: -2, userInfo: [NSLocalizedDescriptionKey: "Empty Claude response"])
+        }
+        let payload = try JSONDecoder().decode(Payload.self, from: Data(text.utf8))
+        return CategoryResult(category: payload.category, cleanName: payload.cleanName, source: name)
+    }
+}
+
+// MARK: - Chain
+
+/// Tries each categorizer in turn; if all fail, files under "Uncategorized" with a cleaned title.
+public struct CategorizerChain: Sendable {
+    let categorizers: [any Categorizer]
+    public init(_ categorizers: [any Categorizer]) { self.categorizers = categorizers }
+
+    public static func make(provider: AIProvider, ollamaModel: String, ollamaURL: String = OllamaCategorizer.defaultURL,
+                            claudeKey: String?, claudeModel: String) -> CategorizerChain {
+        var list: [any Categorizer] = []
+        let ollama = OllamaCategorizer(baseURL: ollamaURL, model: ollamaModel)
+        let claude = claudeKey.flatMap { $0.trimmed.isEmpty ? nil : ClaudeCategorizer(apiKey: $0.trimmed, model: claudeModel) }
+        switch provider {
+        case .automatic:
+            // If Ollama isn't running the request fails immediately and the next one is tried.
+            list.append(ollama)
+            if let claude { list.append(claude) }
+        case .ollama: list.append(ollama)
+        case .claude: if let claude { list.append(claude) }
+        case .off: break
+        }
+        return CategorizerChain(list)
+    }
+
+    public func categorize(_ info: ModelInfo, existing: [String], log: @Sendable (String) -> Void = { _ in }) async -> CategoryResult {
+        for c in categorizers {
+            do {
+                let r = try await c.categorize(info, existing: existing)
+                return Categories.normalize(r, existing: existing, info: info)
+            } catch {
+                log("\(c.name) failed: \(error.localizedDescription)")
+            }
+        }
+        return CategoryResult(category: Categories.fallback, cleanName: NameCleaner.clean(info.title), source: "none")
+    }
+}
