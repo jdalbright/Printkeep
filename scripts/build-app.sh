@@ -42,5 +42,5 @@ DEST="$HOME/Applications/PrintSorter.app"
 mkdir -p "$HOME/Applications"
 pkill -x PrintSorter 2>/dev/null || true
 rm -rf "$DEST"
-cp -R "$APP" "$DEST"
+mv "$APP" "$DEST"   # move, not copy, so Spotlight and Launchpad only see one app
 echo "Installed $DEST"
