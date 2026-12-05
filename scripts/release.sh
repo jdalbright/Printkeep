@@ -75,5 +75,10 @@ $NOTES_TEXT
 </rss>
 XML
 
+# Remove the loose app so macOS doesn't list it next to the installed copy (only the DMG ships).
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$LSREGISTER" -u "$APP" 2>/dev/null || true
+rm -rf "$APP"
+
 shasum -a 256 "$DMG"
 echo "Built $DMG and $OUT/appcast.xml"
