@@ -11,7 +11,7 @@ struct WelcomeView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @AppStorage(SettingsKey.libraryPath) private var libraryPath = ""
     @AppStorage(SettingsKey.watchPath) private var watchPath = ""
-    @AppStorage(SettingsKey.autoOpen) private var autoOpen = true
+    @AppStorage(SettingsKey.openAfter) private var openAfter = OpenAfterSorting.always.rawValue
     @State private var apiKey = Keychain.read() ?? ""
     @State private var keySaveFailed = false
     @State private var launchAtLogin = true
@@ -56,7 +56,9 @@ struct WelcomeView: View {
                 }
 
                 Section("3. Options") {
-                    Toggle("Open each sorted file in Bambu Studio", isOn: $autoOpen)
+                    Picker("After sorting a file", selection: $openAfter) {
+                        ForEach(OpenAfterSorting.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
                     Toggle("Launch Printkeep at login", isOn: $launchAtLogin)
                 }
             }

@@ -29,7 +29,7 @@ Printkeep lives in the menu bar (the printer icon), not the Dock.
 2. It reads the title, designer, description, print profile and preview picture stored inside the file.
 3. An AI picks a category and tidies the name. Your own category folders are used when they fit, so a "Gridfinity" or "Warhammer" folder you make will be used for matching models.
 4. The file is moved to `<Library>/<Category>/<Name>/`. Another print profile of the same design goes into the same folder. A file that's already in your library isn't filed twice: the new download goes to the Trash and the existing copy opens instead.
-5. If you like, the file opens in Bambu Studio (or whatever app opens `.3mf` files on your Mac).
+5. Then it opens the file in Bambu Studio (or whatever app opens `.3mf` files on your Mac), asks first with a notification that has an **Open** button, or leaves it alone. You choose in Settings.
 
 Files that were already in Downloads before Printkeep started are left alone. To sort them, choose **Sort .3mf Files Already in Downloads** from the menu.
 
@@ -45,7 +45,7 @@ Other options, in **Settings → AI**:
 On a test set of 73 real and tricky titles, Claude filed all 73 correctly and Ollama with `gemma4:12b-mlx` filed 67.
 
 ## Settings
-- **General**: the library folder, the watched folder, opening files in Bambu Studio, and launch at login.
+- **General**: the library folder, the watched folder, what to do after sorting (open in Bambu Studio, ask first, or don't open), and launch at login.
 - **AI**: which AI to use, your Anthropic API key and model, and the Ollama model and server.
 - **Activity**: what happened to each file. The full log is at `~/Library/Logs/Printkeep.log`.
 

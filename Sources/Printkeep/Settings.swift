@@ -5,7 +5,9 @@ import PrintkeepCore
 enum SettingsKey {
     static let libraryPath = "libraryPath"
     static let watchPath = "watchPath"
+    /// Old on/off setting, replaced by `openAfter`. Only read to migrate.
     static let autoOpen = "autoOpen"
+    static let openAfter = "openAfterSorting"
     static let provider = "aiProvider"
     static let claudeModel = "claudeModel"
     static let ollamaModel = "ollamaModel"
@@ -28,7 +30,7 @@ enum Defaults {
         UserDefaults.standard.register(defaults: [
             SettingsKey.libraryPath: library,
             SettingsKey.watchPath: watch,
-            SettingsKey.autoOpen: FileManager.default.fileExists(atPath: bambu),
+            SettingsKey.openAfter: (FileManager.default.fileExists(atPath: bambu) ? OpenAfterSorting.always : .never).rawValue,
             SettingsKey.provider: AIProvider.automatic.rawValue,
             SettingsKey.claudeModel: claudeModel,
             SettingsKey.ollamaModel: ollamaModel,
@@ -39,8 +41,26 @@ enum Defaults {
         ])
         // Older versions had "apple" and "openAI" providers; move anyone on those back to Automatic.
         let d = UserDefaults.standard
+        // Older versions had an on/off "autoOpen" switch.
+        if d.object(forKey: SettingsKey.openAfter) == nil, d.object(forKey: SettingsKey.autoOpen) != nil {
+            d.set((d.bool(forKey: SettingsKey.autoOpen) ? OpenAfterSorting.always : .never).rawValue, forKey: SettingsKey.openAfter)
+            d.removeObject(forKey: SettingsKey.autoOpen)
+        }
         if AIProvider(rawValue: d.string(forKey: SettingsKey.provider) ?? "") == nil {
             d.set(AIProvider.automatic.rawValue, forKey: SettingsKey.provider)
+        }
+    }
+}
+
+/// What to do with a file once it's filed.
+enum OpenAfterSorting: String, CaseIterable, Identifiable {
+    case always, ask, never
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .always: "Open it in Bambu Studio"
+        case .ask: "Ask me first"
+        case .never: "Don't open it"
         }
     }
 }

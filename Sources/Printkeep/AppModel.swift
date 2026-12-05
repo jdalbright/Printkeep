@@ -44,7 +44,14 @@ final class AppModel {
             recent = saved
         }
         if Bundle.main.bundleIdentifier != nil {
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            let center = UNUserNotificationCenter.current()
+            center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            center.setNotificationCategories([UNNotificationCategory(
+                identifier: Self.askCategory,
+                actions: [UNNotificationAction(identifier: Self.openAction, title: "Open in Bambu Studio", options: [.foreground])],
+                intentIdentifiers: [])])
+            notificationHandler.onOpen = { [weak self] path in self?.openInSlicer(URL(fileURLWithPath: path)) }
+            center.delegate = notificationHandler
         }
         append("Printkeep started")
         if setupDone { restartWatcher() } else { status = "Finish setup to start sorting" }
@@ -175,15 +182,15 @@ final class AppModel {
             append(outcome.kind == .duplicate
                    ? "Already in library: \(outcome.name), opening the existing copy"
                    : "Filed \(outcome.name) → \(outcome.category)")
-            notify(title: outcome.kind == .duplicate ? "Already in your library" : "Filed in \(outcome.category)",
-                   body: outcome.name)
-            if defaults.bool(forKey: SettingsKey.autoOpen) {
-                do {
-                    try await BambuLauncher.open(outcome.fileURL, appPath: defaults.string(forKey: SettingsKey.bambuPath) ?? Defaults.bambu)
-                } catch {
-                    // The file is already filed; only opening it failed.
-                    append("Couldn't open \(outcome.fileURL.lastPathComponent) in Bambu Studio: \(error.localizedDescription)")
-                }
+            let title = outcome.kind == .duplicate ? "Already in your library" : "Filed in \(outcome.category)"
+            switch OpenAfterSorting(rawValue: defaults.string(forKey: SettingsKey.openAfter) ?? "") ?? .never {
+            case .always:
+                notify(title: title, body: outcome.name)
+                openInSlicer(outcome.fileURL)
+            case .ask:
+                await ask(title: title, name: outcome.name, file: outcome.fileURL)
+            case .never:
+                notify(title: title, body: outcome.name)
             }
         } catch {
             append("Couldn't sort \(url.lastPathComponent): \(error.localizedDescription)")
@@ -242,6 +249,47 @@ final class AppModel {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
     }
 
+    /// Opens a filed model in Bambu Studio (or the default app for .3mf).
+    func openInSlicer(_ file: URL) {
+        Task {
+            do {
+                try await BambuLauncher.open(file, appPath: UserDefaults.standard.string(forKey: SettingsKey.bambuPath) ?? Defaults.bambu)
+            } catch {
+                // The file is already filed; only opening it failed.
+                append("Couldn't open \(file.lastPathComponent) in Bambu Studio: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    nonisolated static let askCategory = "ask-open"
+    nonisolated static let openAction = "open"
+    private let notificationHandler = NotificationHandler()
+
+    /// "Ask me first": a notification with an Open button. Clicking the notification itself also opens the file.
+    /// If notifications are turned off for Printkeep, asks with a dialog instead so the question isn't lost.
+    private func ask(title: String, name: String, file: URL) async {
+        var allowed = false
+        if Bundle.main.bundleIdentifier != nil {
+            allowed = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
+        }
+        if allowed {
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = "\(name)\nOpen it in Bambu Studio?"
+            content.categoryIdentifier = Self.askCategory
+            content.userInfo = ["path": file.path]
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        } else {
+            NSApp.activate()
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = "\(name)\n\nOpen it in Bambu Studio?"
+            alert.addButton(withTitle: "Open")
+            alert.addButton(withTitle: "Not Now")
+            if alert.runModal() == .alertFirstButtonReturn { openInSlicer(file) }
+        }
+    }
+
     private func notify(title: String, body: String) {
         guard Bundle.main.bundleIdentifier != nil else { return }
         let content = UNMutableNotificationContent()
@@ -261,5 +309,24 @@ final class AppModel {
                 append("Launch at login: \(error.localizedDescription)")
             }
         }
+    }
+}
+
+/// Handles clicks on Printkeep's notifications.
+final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    /// Set once on the main actor at launch, before any notification can arrive.
+    @MainActor var onOpen: ((String) -> Void)?
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let content = response.notification.request.content
+        guard content.categoryIdentifier == AppModel.askCategory,
+              [AppModel.openAction, UNNotificationDefaultActionIdentifier].contains(response.actionIdentifier),
+              let path = content.userInfo["path"] as? String else { return }
+        await MainActor.run { onOpen?(path) }
+    }
+
+    /// Show banners even if Printkeep happens to be the active app (for example with Settings open).
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
     }
 }

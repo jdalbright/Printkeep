@@ -92,7 +92,7 @@ struct SettingsView: View {
     @Bindable var model: AppModel
     @AppStorage(SettingsKey.libraryPath) private var libraryPath = ""
     @AppStorage(SettingsKey.watchPath) private var watchPath = ""
-    @AppStorage(SettingsKey.autoOpen) private var autoOpen = true
+    @AppStorage(SettingsKey.openAfter) private var openAfter = OpenAfterSorting.always.rawValue
     @AppStorage(SettingsKey.provider) private var provider = AIProvider.automatic.rawValue
     @AppStorage(SettingsKey.claudeModel) private var claudeModel = ""
     @AppStorage(SettingsKey.ollamaModel) private var ollamaModel = ""
@@ -111,7 +111,13 @@ struct SettingsView: View {
                         .onChange(of: watchPath) { model.restartWatcher() }
                 }
                 Section("Bambu Studio") {
-                    Toggle("Open each sorted file in Bambu Studio", isOn: $autoOpen)
+                    Picker("After sorting a file", selection: $openAfter) {
+                        ForEach(OpenAfterSorting.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                    if openAfter == OpenAfterSorting.ask.rawValue {
+                        Text("You'll get a notification with an Open button. Clicking the notification opens the file too.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     FolderRow(title: "App", path: $bambuPath, chooseApp: true)
                 }
                 Section {
