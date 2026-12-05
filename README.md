@@ -24,6 +24,9 @@ Printkeep needs macOS 26 or later, on Apple Silicon or Intel.
 
 Printkeep lives in the menu bar (the printer icon), not the Dock.
 
+### Updates
+From version 0.1.2 on, Printkeep updates itself: it checks once a day and asks before installing. You can also choose **Check for Updates…** from the menu, or turn automatic checks off in Settings → General. Updates are only installed if they're signed with the project's update key.
+
 ## How it works
 1. It notices a new `.3mf` in your Downloads folder and waits until the download has finished.
 2. It reads the title, designer, description, print profile and preview picture stored inside the file.
@@ -54,11 +57,11 @@ Requires Xcode 26 or the Swift 6.2 toolchain.
 
 ```sh
 ./scripts/build-app.sh       # development build, installs ~/Applications/Printkeep.app
-./scripts/release.sh 1.0.0   # universal release build in build/release/Printkeep-1.0.0.dmg
+./scripts/release.sh 1.0.0 notes.md   # universal DMG + Sparkle appcast.xml in build/release/
 swift test                   # parser, naming, organizer and watcher tests
 ```
 
-`release.sh` signs and notarizes the app when `SIGN_IDENTITY` and `NOTARY_PROFILE` are set; see the comments at the top of the script.
+`release.sh` signs and notarizes the app when `SIGN_IDENTITY` and `NOTARY_PROFILE` are set; see the comments at the top of the script. It also signs the DMG with the Sparkle update key (kept in the maintainer's login Keychain) and writes `appcast.xml`, which must be uploaded to the same GitHub release as the DMG: installed copies read `releases/latest/download/appcast.xml`.
 
 ### AI evals (opt-in, slow)
 ```sh

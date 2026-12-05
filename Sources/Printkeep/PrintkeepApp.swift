@@ -83,6 +83,9 @@ struct MenuContent: View {
         SettingsLink { Text("Settings…") }
             .keyboardShortcut(",")
         Button("Setup Guide…") { openWindow(id: WelcomeView.windowID) }
+        if model.updater.isAvailable {
+            Button("Check for Updates…") { model.updater.checkForUpdates() }
+        }
         Button("Quit Printkeep") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
@@ -101,6 +104,7 @@ struct SettingsView: View {
     @State private var apiKey = Keychain.read() ?? ""
     @State private var keySaveFailed = false
     @State private var launchAtLogin = false
+    @State private var autoUpdate = false
 
     var body: some View {
         TabView {
@@ -123,6 +127,10 @@ struct SettingsView: View {
                 Section {
                     Toggle("Launch Printkeep at login", isOn: $launchAtLogin)
                         .onChange(of: launchAtLogin) { _, on in model.launchAtLogin = on }
+                    if model.updater.isAvailable {
+                        Toggle("Check for updates automatically", isOn: $autoUpdate)
+                            .onChange(of: autoUpdate) { _, on in model.updater.automaticallyChecks = on }
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -187,6 +195,7 @@ struct SettingsView: View {
         .frame(width: 540, height: 520)
         .onAppear {
             launchAtLogin = model.launchAtLogin
+            autoUpdate = model.updater.automaticallyChecks
             NSApp.activate()
         }
     }

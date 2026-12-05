@@ -4,9 +4,16 @@ import PackageDescription
 let package = Package(
     name: "Printkeep",
     platforms: [.macOS(.v26)],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
+    ],
     targets: [
         .target(name: "PrintkeepCore", path: "Sources/PrintkeepCore"),
-        .executableTarget(name: "Printkeep", dependencies: ["PrintkeepCore"], path: "Sources/Printkeep"),
+        .executableTarget(
+            name: "Printkeep",
+            dependencies: ["PrintkeepCore", .product(name: "Sparkle", package: "Sparkle")],
+            path: "Sources/Printkeep"
+        ),
         .testTarget(
             name: "PrintkeepTests",
             dependencies: ["PrintkeepCore"],

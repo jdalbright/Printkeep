@@ -6,8 +6,11 @@ cd "$(dirname "$0")/.."
 BIN=$1 VERSION=$2 BUILD=$3 APP=$4
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Printkeep"
+# Sparkle (automatic updates) is built next to the binary; ditto keeps the framework's symlinks.
+ditto "$(dirname "$BIN")/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/Printkeep"
 
 # App icon, drawn by scripts/make-icon.swift.
 ICONSET="$(mktemp -d)/AppIcon.iconset"
@@ -31,6 +34,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>LSUIElement</key><true/>
+  <key>SUFeedURL</key><string>https://github.com/jdalbright/Printkeep/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>//+1NflPgIofScYiZyVYGtclgNTP6Qc5fYtoC823GUo=</string>
+  <key>SUEnableAutomaticChecks</key><true/>
   <key>NSHumanReadableCopyright</key><string>© $(date +%Y) Jake Albright. MIT License.</string>
 </dict>
 </plist>

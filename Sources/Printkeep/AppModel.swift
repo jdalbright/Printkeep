@@ -30,6 +30,7 @@ final class AppModel {
         }
     }
 
+    let updater = Updater()
     private var watcher: DownloadWatcher?
     /// Files are processed one at a time, in order.
     private var queue: [URL] = []

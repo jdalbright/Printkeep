@@ -9,7 +9,7 @@ BIN="$(swift build -c release --show-bin-path)/Printkeep"
 VERSION="$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)"
 APP="build/Printkeep.app"
 scripts/make-bundle.sh "$BIN" "${VERSION:-0.0}-dev" "$(git rev-list --count HEAD 2>/dev/null || echo 1)" "$APP"
-codesign --force --sign - "$APP"
+scripts/sign-app.sh "$APP"
 
 DEST="$HOME/Applications/Printkeep.app"
 mkdir -p "$HOME/Applications"
