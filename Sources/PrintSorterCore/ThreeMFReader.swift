@@ -50,19 +50,38 @@ public enum ThreeMFReader {
 
     /// True when the file is a complete, readable zip archive.
     public static func isCompleteArchive(_ url: URL) -> Bool {
-        (try? run(["-tqq", url.path]))?.status == 0
+        (try? withLiteralPath(url) { try run(["-tqq", $0]) })?.status == 0
+    }
+
+    /// unzip treats `[ ] * ?` in the archive name as a wildcard, so "Cube [A].3mf" can open "Cube A.3mf".
+    /// Give it a symlink with a plain name instead.
+    static func withLiteralPath<T>(_ url: URL, _ body: (String) throws -> T) throws -> T {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("PrintSorter-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let link = dir.appendingPathComponent("archive.3mf")
+        try fm.createSymbolicLink(at: link, withDestinationURL: url.standardizedFileURL)
+        return try body(link.path)
     }
 
     public static func read(_ url: URL) throws -> ModelInfo {
-        let listing = try run(["-Z1", url.path])
+        try withLiteralPath(url) { try read(url, archivePath: $0) }
+    }
+
+    /// `url` is the real file (for the fallback title); `archivePath` is what unzip opens.
+    static func read(_ url: URL, archivePath: String) throws -> ModelInfo {
+        let listing = try run(["-Z1", archivePath], maxBytes: 4 << 20)
         guard listing.status == 0 else { throw ThreeMFError.notAZip(url) }
         let entries = String(decoding: listing.output, as: UTF8.self)
             .split(separator: "\n").map(String.init)
 
         var info = ModelInfo(title: fallbackTitle(for: url))
 
+        // The metadata is at the top of the model file, before the mesh, which can be hundreds of MB.
         if entries.contains("3D/3dmodel.model"),
-           let model = try? run(["-p", url.path, "3D/3dmodel.model"]), model.status == 0 {
+           let model = try? run(["-p", archivePath, "3D/3dmodel.model"], maxBytes: 4 << 20),
+           model.status == 0 || model.truncated {
             let meta = MetadataParser.parse(model.output)
             if let t = meta["Title"]?.trimmed, !t.isEmpty { info.title = t }
             info.designer = meta["Designer"]?.trimmed.nilIfEmpty
@@ -75,7 +94,8 @@ public enum ThreeMFReader {
 
         let thumbPath = thumbnailCandidates.first(where: entries.contains)
             ?? entries.first { $0.hasPrefix("Metadata/plate_") && $0.hasSuffix(".png") && !$0.contains("small") }
-        if let thumbPath, let png = try? run(["-p", url.path, thumbPath]), png.status == 0, !png.output.isEmpty {
+        if let thumbPath, let png = try? run(["-p", archivePath, thumbPath], maxBytes: 16 << 20),
+           png.status == 0, !png.truncated, !png.output.isEmpty {
             info.thumbnail = png.output
         }
         return info
@@ -138,9 +158,10 @@ public enum ThreeMFReader {
         return rebuilt.replacingOccurrences(of: "&amp;", with: "&")
     }
 
-    struct ProcessResult { var status: Int32; var output: Data }
+    struct ProcessResult { var status: Int32; var output: Data; var truncated = false }
 
-    static func run(_ args: [String]) throws -> ProcessResult {
+    /// Runs unzip. With `maxBytes`, stops reading (and stops unzip) once that much output has arrived.
+    static func run(_ args: [String], maxBytes: Int? = nil) throws -> ProcessResult {
         let p = Process()
         p.executableURL = unzip
         p.arguments = args
@@ -148,9 +169,21 @@ public enum ThreeMFReader {
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         try p.run()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
+        let handle = out.fileHandleForReading
+        var data = Data()
+        var truncated = false
+        while true {
+            let chunk = handle.availableData
+            if chunk.isEmpty { break }
+            data.append(chunk)
+            if let maxBytes, data.count >= maxBytes {
+                truncated = true
+                p.terminate()
+                break
+            }
+        }
         p.waitUntilExit()
-        return ProcessResult(status: p.terminationStatus, output: data)
+        return ProcessResult(status: p.terminationStatus, output: data, truncated: truncated)
     }
 }
 

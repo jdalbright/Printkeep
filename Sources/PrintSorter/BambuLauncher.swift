@@ -11,8 +11,8 @@ enum BambuLauncher {
             _ = try await NSWorkspace.shared.open([file], withApplicationAt: app, configuration: config)
         } else if let bundled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.bambulab.bambu-studio") {
             _ = try await NSWorkspace.shared.open([file], withApplicationAt: bundled, configuration: config)
-        } else {
-            NSWorkspace.shared.open(file)
+        } else if !NSWorkspace.shared.open(file) {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "Bambu Studio isn't installed and no app opens .3mf files"])
         }
     }
 }

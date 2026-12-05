@@ -76,6 +76,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.ollamaURL) private var ollamaURL = ""
     @AppStorage(SettingsKey.bambuPath) private var bambuPath = ""
     @State private var apiKey = Keychain.read() ?? ""
+    @State private var keySaveFailed = false
     @State private var launchAtLogin = false
 
     var body: some View {
@@ -108,10 +109,13 @@ struct SettingsView: View {
                 }
                 Section("Claude") {
                     SecureField("Anthropic API key", text: $apiKey)
-                        .onSubmit { Keychain.save(apiKey) }
-                        .onChange(of: apiKey) { Keychain.save(apiKey) }
+                        .onChange(of: apiKey) { keySaveFailed = !Keychain.save(apiKey) }
+                    if keySaveFailed {
+                        Text("Couldn't save the key to the Keychain.")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
                     TextField("Model", text: $claudeModel)
-                    Text("Only the model's title, designer and description text are sent, never the file.")
+                    Text("Sent to Anthropic: the model's title, designer, description and print profile name, and the names of your library's category folders. The file itself is never sent.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Ollama (local backup)") {

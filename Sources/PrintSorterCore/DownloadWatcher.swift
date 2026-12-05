@@ -5,6 +5,8 @@ import Foundation
 /// Browsers write to a temporary name (.crdownload, .download, .part) and rename at the end,
 /// which changes the folder and wakes us. A file is handed over only once its size has stopped
 /// changing and it opens as a complete zip.
+///
+/// All mutable state is only touched on `queue`.
 public final class DownloadWatcher: @unchecked Sendable {
     public typealias Handler = @Sendable (URL) async -> Void
 
@@ -17,7 +19,21 @@ public final class DownloadWatcher: @unchecked Sendable {
     private var ignored: Set<String> = []
     private var pending: Set<String> = []
     private let settleInterval: TimeInterval
-    public var isPaused = false
+    private var paused = false
+
+    /// While paused nothing is handed over. Files that arrive while paused are left alone,
+    /// like files that were there before watching started ("Sort Existing" picks them up).
+    public var isPaused: Bool {
+        get { queue.sync { paused } }
+        // Synchronous, so a file that arrives right after resuming is never swept into the ignore list.
+        // (Nothing on `queue` ever waits on the caller, so this can't deadlock.)
+        set {
+            queue.sync { [self] in
+                if paused && !newValue { ignored.formUnion(currentCandidates().map(\.path)) }
+                paused = newValue
+            }
+        }
+    }
 
     public init(folder: URL, settleInterval: TimeInterval = 1.0, handler: @escaping Handler) {
         self.folder = folder
@@ -58,7 +74,7 @@ public final class DownloadWatcher: @unchecked Sendable {
     }
 
     private func scan() {
-        guard !isPaused else { return }
+        guard !paused else { return }
         let present = Set(currentCandidates().map(\.path))
         ignored.formIntersection(present) // forget files that are gone, so a re-download is noticed
         for path in present where !ignored.contains(path) && !pending.contains(path) {
@@ -75,7 +91,11 @@ public final class DownloadWatcher: @unchecked Sendable {
                 return
             }
             let stable = size == lastSize && size > 0 ? stableCount + 1 : 0
-            if stable >= 2 && ThreeMFReader.isCompleteArchive(url) {
+            if self.paused || self.ignored.contains(url.path) {
+                // Paused (or paused and resumed) while this file was settling: leave it alone.
+                self.pending.remove(url.path)
+                self.ignored.insert(url.path)
+            } else if stable >= 2 && ThreeMFReader.isCompleteArchive(url) {
                 self.pending.remove(url.path)
                 self.ignored.insert(url.path)
                 let handler = self.handler

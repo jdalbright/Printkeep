@@ -114,21 +114,33 @@ final class AppModel {
     func sortExisting() {
         let files = DownloadWatcher(folder: watchURL, handler: { _ in }).currentCandidates()
         if files.isEmpty { append("No .3mf files in \(watchURL.lastPathComponent)") }
-        for f in files where ThreeMFReader.isCompleteArchive(f) { enqueue(f) }
+        // Checking a whole archive can take a moment for big files, so do it off the main thread.
+        Task {
+            let complete = await Task.detached { files.filter(ThreeMFReader.isCompleteArchive) }.value
+            for f in complete { enqueue(f) }
+        }
     }
 
+    /// The file being processed right now, so it isn't queued a second time.
+    private var current: URL?
+
     func enqueue(_ url: URL) {
-        guard !queue.contains(url) else { return }
+        guard url != current, !queue.contains(url) else { return }
         queue.append(url)
-        if !busy { Task { await drain() } }
+        // Claim the worker here, synchronously, so only one drain loop ever runs.
+        if !busy {
+            busy = true
+            Task { await drain() }
+        }
     }
 
     private func drain() async {
-        busy = true
         while !queue.isEmpty {
             let url = queue.removeFirst()
+            current = url
             updateStatus(processing: url)
             await process(url)
+            current = nil
         }
         busy = false
         updateStatus()
@@ -146,6 +158,7 @@ final class AppModel {
                 Task { @MainActor in self?.append(msg) }
             }
             if outcome.kind == .filed { setFolderIcon(outcome.folderURL) }
+            if let warning = outcome.warning { append(warning) }
             let record = ImportRecord(name: outcome.name, category: outcome.category, path: outcome.fileURL.path,
                                       date: Date(), duplicate: outcome.kind == .duplicate)
             remember(record)
@@ -155,7 +168,12 @@ final class AppModel {
             notify(title: outcome.kind == .duplicate ? "Already in your library" : "Filed in \(outcome.category)",
                    body: outcome.name)
             if defaults.bool(forKey: SettingsKey.autoOpen) {
-                try await BambuLauncher.open(outcome.fileURL, appPath: defaults.string(forKey: SettingsKey.bambuPath) ?? Defaults.bambu)
+                do {
+                    try await BambuLauncher.open(outcome.fileURL, appPath: defaults.string(forKey: SettingsKey.bambuPath) ?? Defaults.bambu)
+                } catch {
+                    // The file is already filed; only opening it failed.
+                    append("Couldn't open \(outcome.fileURL.lastPathComponent) in Bambu Studio: \(error.localizedDescription)")
+                }
             }
         } catch {
             append("Couldn't sort \(url.lastPathComponent): \(error.localizedDescription)")

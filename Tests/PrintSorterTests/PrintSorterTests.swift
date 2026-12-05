@@ -2,6 +2,11 @@ import Foundation
 import Testing
 @testable import PrintSorterCore
 
+/// The .3mf fixtures are designers' licensed files, kept out of git. Tests that need them are skipped when they're missing.
+let fixturesAvailable = ["boost", "cipher"].allSatisfy {
+    Bundle.module.url(forResource: $0, withExtension: "3mf", subdirectory: "Fixtures") != nil
+}
+
 func fixture(_ name: String) throws -> URL {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "3mf", subdirectory: "Fixtures"),
                            "Missing fixture \(name).3mf (fixtures are kept out of git)")
@@ -24,7 +29,7 @@ struct StubCategorizer: Categorizer {
 }
 
 @Suite struct ReaderTests {
-    @Test func readsBambuMetadata() throws {
+    @Test(.enabled(if: fixturesAvailable)) func readsBambuMetadata() throws {
         let info = try ThreeMFReader.read(fixture("boost"))
         #expect(info.title == "Grinch Christmas Directional Sign Multipart NO AMS")
         #expect(info.designer == "Nexori Design")
@@ -37,7 +42,7 @@ struct StubCategorizer: Categorizer {
         #expect(!desc.contains("&amp;"))
     }
 
-    @Test func readsSecondFile() throws {
+    @Test(.enabled(if: fixturesAvailable)) func readsSecondFile() throws {
         let info = try ThreeMFReader.read(fixture("cipher"))
         #expect(info.title == "Cipher Prime - Spaceship Model Kit")
         #expect(info.designer == "Kit Crafters")
@@ -130,7 +135,7 @@ struct StubCategorizer: Categorizer {
     }
 }
 
-@Suite struct OrganizerTests {
+@Suite(.enabled(if: fixturesAvailable)) struct OrganizerTests {
     func copyFixture(_ name: String, to dir: URL, as filename: String? = nil) throws -> URL {
         let dest = dir.appendingPathComponent(filename ?? "\(name).3mf")
         try FileManager.default.copyItem(at: fixture(name), to: dest)
@@ -202,7 +207,7 @@ struct StubCategorizer: Categorizer {
     }
 }
 
-@Suite struct WatcherTests {
+@Suite(.enabled(if: fixturesAvailable)) struct WatcherTests {
     @Test func picksUpOnlyNewCompleteFiles() async throws {
         let downloads = try tempDir()
         let existing = downloads.appendingPathComponent("old.3mf")
@@ -283,5 +288,96 @@ struct LiveAITests {
         let installed = try #require(await OllamaCategorizer.installedModels(), "Ollama is not running")
         try #require(installed.contains(model), "\(model) is not installed")
         try await evaluate(OllamaCategorizer(model: model), minimum: 13)
+    }
+}
+
+/// Regression tests for issues found in code review.
+@Suite struct ReviewFixTests {
+    @Test func invalidOllamaURLFailsInsteadOfCrashing() async throws {
+        let chain = CategorizerChain([
+            OllamaCategorizer(baseURL: "http://[", model: "x"),
+            StubCategorizer(result: CategoryResult(category: "Holiday", cleanName: "Sign", source: "Stub")),
+        ])
+        let r = await chain.categorize(ModelInfo(title: "Sign"), existing: [])
+        #expect(r.category == "Holiday")
+        #expect(await OllamaCategorizer.installedModels(baseURL: "not a url") == nil)
+    }
+
+    @Test func designIDMatchesWholeValueOnly() throws {
+        let folder = try tempDir()
+        try "# Thing\n\n- Design ID: ABC123\n\n## Description\n\n- Design ID: XYZ\n"
+            .write(to: folder.appendingPathComponent("info.md"), atomically: true, encoding: .utf8)
+        let org = LibraryOrganizer(root: folder)
+        var info = ModelInfo(title: "Thing")
+        info.designModelId = "ABC123"
+        #expect(org.folderBelongsToSameDesign(folder, info: info))
+        info.designModelId = "ABC"
+        #expect(!org.folderBelongsToSameDesign(folder, info: info))
+        info.designModelId = "XYZ" // only appears in the description
+        #expect(!org.folderBelongsToSameDesign(folder, info: info))
+    }
+
+    @Test func sourceInsideLibraryIsNotItsOwnDuplicate() throws {
+        let library = try tempDir()
+        let incoming = library.appendingPathComponent("Incoming")
+        try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
+        let source = incoming.appendingPathComponent("model.3mf")
+        try Data("same bytes".utf8).write(to: source)
+        let org = LibraryOrganizer(root: library)
+        #expect(try org.findDuplicate(of: source, in: library) == nil)
+        // A real copy elsewhere in the library is still found.
+        let copy = library.appendingPathComponent("Stuff/model.3mf")
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("same bytes".utf8).write(to: copy)
+        #expect(try org.findDuplicate(of: source, in: library)?.lastPathComponent == "model.3mf")
+        #expect(try org.findDuplicate(of: source, in: library)?.deletingLastPathComponent().lastPathComponent == "Stuff")
+    }
+
+    @Test(.enabled(if: fixturesAvailable)) func filesArrivingWhilePausedAreLeftAlone() async throws {
+        let downloads = try tempDir()
+        let seen = Seen()
+        let watcher = DownloadWatcher(folder: downloads, settleInterval: 0.2) { await seen.add($0) }
+        try watcher.start()
+        defer { watcher.stop() }
+        watcher.isPaused = true
+        try FileManager.default.copyItem(at: fixture("boost"), to: downloads.appendingPathComponent("paused.3mf"))
+        try await Task.sleep(for: .seconds(1.5))
+        watcher.isPaused = false
+        // A new download after resuming is still picked up; the paused one is not.
+        try FileManager.default.copyItem(at: fixture("cipher"), to: downloads.appendingPathComponent("after.3mf"))
+        for _ in 0..<40 where await seen.urls.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        try await Task.sleep(for: .seconds(1))
+        #expect(await seen.urls.map(\.lastPathComponent) == ["after.3mf"])
+    }
+
+    @Test func bracketsInFileNameAreNotAWildcard() throws {
+        let dir = try tempDir()
+        func makeZip(_ name: String, containing entry: String) throws {
+            let src = dir.appendingPathComponent(entry)
+            try Data("x".utf8).write(to: src)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+            p.currentDirectoryURL = dir
+            p.arguments = ["-q", name, entry]
+            try p.run(); p.waitUntilExit()
+            try FileManager.default.removeItem(at: src)
+        }
+        try makeZip("Cube A.3mf", containing: "plain.txt")
+        try makeZip("Cube [A].3mf", containing: "bracket.txt")
+        let listing = try ThreeMFReader.withLiteralPath(dir.appendingPathComponent("Cube [A].3mf")) {
+            try ThreeMFReader.run(["-Z1", $0])
+        }
+        #expect(String(decoding: listing.output, as: UTF8.self).trimmed == "bracket.txt")
+        // A truncated bracketed download must not pass because its unbracketed neighbor is complete.
+        try Data("PK\u{3}\u{4}partial".utf8).write(to: dir.appendingPathComponent("Cube [A].3mf"))
+        #expect(!ThreeMFReader.isCompleteArchive(dir.appendingPathComponent("Cube [A].3mf")))
+        #expect(ThreeMFReader.isCompleteArchive(dir.appendingPathComponent("Cube A.3mf")))
+    }
+
+    @Test(.enabled(if: fixturesAvailable)) func readsMetadataFromLargeModelWithoutWholeMesh() throws {
+        // The cap is far below the fixture's model size only if the mesh is big; at minimum the read must still work.
+        let r = try ThreeMFReader.run(["-p", fixture("cipher").path, "3D/3dmodel.model"], maxBytes: 64 << 10)
+        #expect(r.output.count >= 64 << 10 || !r.truncated)
+        #expect(MetadataParser.parse(r.output)["Title"] == "Cipher Prime - Spaceship Model Kit")
     }
 }

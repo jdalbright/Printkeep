@@ -127,18 +127,29 @@ public struct OllamaCategorizer: Categorizer {
     public var name: String { "Ollama (\(model))" }
     public static let defaultURL = "http://localhost:11434"
     public static let defaultModel = "gemma4:12b-mlx"
-    let baseURL: URL
+    /// nil when the server setting isn't a valid http(s) address.
+    let baseURL: URL?
     let model: String
     /// How long Ollama keeps the model in memory after a request.
     let keepAlive: String
 
     public init(baseURL: String = defaultURL, model: String = defaultModel, keepAlive: String = "10m") {
-        self.baseURL = URL(string: baseURL.trimmed.isEmpty ? Self.defaultURL : baseURL.trimmed)!
+        self.baseURL = Self.validURL(baseURL.trimmed.isEmpty ? Self.defaultURL : baseURL.trimmed)
         self.model = model.trimmed.isEmpty ? Self.defaultModel : model.trimmed
         self.keepAlive = keepAlive
     }
 
+    static func validURL(_ string: String) -> URL? {
+        guard let url = URL(string: string), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", url.host?.isEmpty == false else { return nil }
+        return url
+    }
+
     public func categorize(_ info: ModelInfo, existing: [String]) async throws -> CategoryResult {
+        guard let baseURL else {
+            throw NSError(domain: "Ollama", code: -4,
+                          userInfo: [NSLocalizedDescriptionKey: "The Ollama server address in Settings isn't a valid http(s) URL"])
+        }
         let body: [String: Any] = [
             "model": model,
             "stream": false,
@@ -177,7 +188,8 @@ public struct OllamaCategorizer: Categorizer {
 
     /// Names of models installed in Ollama, or nil if Ollama isn't running.
     public static func installedModels(baseURL: String = defaultURL) async -> [String]? {
-        guard let url = URL(string: (baseURL.trimmed.isEmpty ? defaultURL : baseURL.trimmed) + "/api/tags") else { return nil }
+        guard let base = validURL(baseURL.trimmed.isEmpty ? defaultURL : baseURL.trimmed) else { return nil }
+        let url = base.appendingPathComponent("api/tags")
         var req = URLRequest(url: url)
         req.timeoutInterval = 2
         guard let (data, resp) = try? await URLSession.shared.data(for: req),

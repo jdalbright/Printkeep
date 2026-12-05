@@ -55,13 +55,23 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(_ key: String) {
+    /// Updates the key in place (or adds it), so a failed write never loses the old key.
+    /// An empty key removes it. Returns false if the Keychain refused.
+    @discardableResult
+    static func save(_ key: String) -> Bool {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                    kSecAttrAccount as String: account]
-        SecItemDelete(base as CFDictionary)
-        guard !key.isEmpty else { return }
-        var add = base
-        add[kSecValueData as String] = Data(key.utf8)
-        SecItemAdd(add as CFDictionary, nil)
+        guard !key.isEmpty else {
+            let status = SecItemDelete(base as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let data = Data(key.utf8)
+        let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = base
+            add[kSecValueData as String] = data
+            return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        }
+        return status == errSecSuccess
     }
 }

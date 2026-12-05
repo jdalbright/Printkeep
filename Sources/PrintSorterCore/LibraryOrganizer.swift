@@ -42,6 +42,8 @@ public struct OrganizeOutcome: Sendable {
     public var folderURL: URL
     public var category: String
     public var name: String
+    /// Set when the model was filed but something minor failed afterwards (e.g. writing info.md).
+    public var warning: String? = nil
 }
 
 public struct LibraryOrganizer: Sendable {
@@ -68,11 +70,16 @@ public struct LibraryOrganizer: Sendable {
         let categoryURL = root.appendingPathComponent(category, isDirectory: true)
 
         if let existing = try findDuplicate(of: source, in: root) {
-            try? fm.trashItem(at: source, resultingItemURL: nil)
+            var warning: String?
+            do {
+                try fm.trashItem(at: source, resultingItemURL: nil)
+            } catch {
+                warning = "Couldn't move the duplicate download to the Trash; it's still at \(source.path)"
+            }
             return OrganizeOutcome(kind: .duplicate, fileURL: existing,
                                    folderURL: existing.deletingLastPathComponent(),
                                    category: existing.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent,
-                                   name: existing.deletingLastPathComponent().lastPathComponent)
+                                   name: existing.deletingLastPathComponent().lastPathComponent, warning: warning)
         }
 
         try fm.createDirectory(at: categoryURL, withIntermediateDirectories: true)
@@ -89,13 +96,19 @@ public struct LibraryOrganizer: Sendable {
         let dest = uniqueFile(in: folder, named: source.lastPathComponent)
         try fm.moveItem(at: source, to: dest)
 
+        // The move is the import. From here on, failures are reported but don't undo it.
         if let png = info.thumbnail, !fm.fileExists(atPath: folder.appendingPathComponent(Self.thumbnailFile).path) {
             try? png.write(to: folder.appendingPathComponent(Self.thumbnailFile))
         }
-        try writeInfo(info, file: dest, result: result, in: folder)
+        var warning: String?
+        do {
+            try writeInfo(info, file: dest, result: result, in: folder)
+        } catch {
+            warning = "Couldn't write \(Self.infoFile): \(error.localizedDescription)"
+        }
 
         return OrganizeOutcome(kind: .filed, fileURL: dest, folderURL: folder,
-                               category: category, name: folder.lastPathComponent)
+                               category: category, name: folder.lastPathComponent, warning: warning)
     }
 
     // MARK: helpers
@@ -106,8 +119,12 @@ public struct LibraryOrganizer: Sendable {
         let size = (try fm.attributesOfItem(atPath: source.path)[.size] as? NSNumber)?.int64Value
         guard let enumerator = fm.enumerator(at: searchRoot, includingPropertiesForKeys: [.fileSizeKey],
                                              options: [.skipsHiddenFiles]) else { return nil }
+        // If the watched folder is inside the library, the source itself must not count as its own duplicate.
+        let sourceID = try? source.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
         var sourceHash: String?
         for case let url as URL in enumerator where url.pathExtension.lowercased() == "3mf" {
+            if let sourceID, let id = try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier,
+               (id as? NSObject)?.isEqual(sourceID) == true { continue }
             let otherSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
             guard let otherSize, Int64(otherSize) == size else { continue }
             if sourceHash == nil { sourceHash = try Self.sha256(source) }
@@ -120,7 +137,9 @@ public struct LibraryOrganizer: Sendable {
         guard let id = info.designModelId,
               let text = try? String(contentsOf: folder.appendingPathComponent(Self.infoFile), encoding: .utf8)
         else { return false }
-        return text.contains("Design ID: \(id)")
+        // Compare whole lines in the header only, so "ABC" doesn't match "ABC123" or text in the description.
+        let header = text.components(separatedBy: "\n## ").first ?? text
+        return header.split(separator: "\n").contains { String($0).trimmed == "- Design ID: \(id)" }
     }
 
     func uniqueFile(in folder: URL, named filename: String) -> URL {
@@ -152,12 +171,14 @@ public struct LibraryOrganizer: Sendable {
             return
         }
 
-        var md = "# \(result.cleanName)\n\n"
-        md += "- Original title: \(info.title)\n"
-        if let d = info.designer { md += "- Designer: \(d)\n" }
-        if let l = info.license { md += "- License: \(l)\n" }
-        if let id = info.designModelId { md += "- Design ID: \(id)\n" }
-        md += "- Category: \(result.category) (chosen by \(result.source))\n"
+        // Header fields are one line each, so text in one field can never look like another field.
+        func line(_ s: String) -> String { s.components(separatedBy: .newlines).joined(separator: " ").trimmed }
+        var md = "# \(line(result.cleanName))\n\n"
+        md += "- Original title: \(line(info.title))\n"
+        if let d = info.designer { md += "- Designer: \(line(d))\n" }
+        if let l = info.license { md += "- License: \(line(l))\n" }
+        if let id = info.designModelId { md += "- Design ID: \(line(id))\n" }
+        md += "- Category: \(line(result.category)) (chosen by \(result.source))\n"
         if let desc = info.description { md += "\n## Description\n\n\(desc)\n" }
         md += "\n## Files\n\n" + entry
         try md.write(to: infoURL, atomically: true, encoding: .utf8)
