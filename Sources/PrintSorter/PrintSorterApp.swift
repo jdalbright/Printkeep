@@ -106,7 +106,15 @@ struct SettingsView: View {
                     Text("Automatic tries each AI in order and uses the first one that works. If none work, the file goes to Uncategorized.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Ollama (local)") {
+                Section("Claude") {
+                    SecureField("Anthropic API key", text: $apiKey)
+                        .onSubmit { Keychain.save(apiKey) }
+                        .onChange(of: apiKey) { Keychain.save(apiKey) }
+                    TextField("Model", text: $claudeModel)
+                    Text("Only the model's title, designer and description text are sent, never the file.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Ollama (local backup)") {
                     if let models = model.ollamaModels {
                         Picker("Model", selection: $ollamaModel) {
                             ForEach(Array(Set(models + [ollamaModel])).sorted(), id: \.self) { Text($0).tag($0) }
@@ -122,14 +130,6 @@ struct SettingsView: View {
                     }
                     TextField("Server", text: $ollamaURL)
                     Text("Bigger models are more accurate but use more memory and take longer to load for the first file.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Section("Claude (backup)") {
-                    SecureField("Anthropic API key", text: $apiKey)
-                        .onSubmit { Keychain.save(apiKey) }
-                        .onChange(of: apiKey) { Keychain.save(apiKey) }
-                    TextField("Model", text: $claudeModel)
-                    Text("Only the model's title, designer and description text are sent, never the file.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

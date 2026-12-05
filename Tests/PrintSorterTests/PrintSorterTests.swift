@@ -232,7 +232,7 @@ actor Seen {
 
 /// Live comparison of the AI backends on typical titles. Opt in, because it is slow:
 ///   PRINTSORTER_EVAL=1 swift test --filter LiveAITests
-///   PRINTSORTER_EVAL=1 PRINTSORTER_OLLAMA_MODEL=gemma4:e4b swift test --filter LiveAITests
+///   PRINTSORTER_EVAL=1 PRINTSORTER_OLLAMA_MODEL=gemma4:26b swift test --filter LiveAITests
 ///   PRINTSORTER_EVAL=1 ANTHROPIC_API_KEY=... swift test --filter LiveAITests/claude
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["PRINTSORTER_EVAL"] == "1"), .serialized)
 struct LiveAITests {

@@ -22,7 +22,7 @@ public enum AIProvider: String, CaseIterable, Sendable, Identifiable {
     public var id: String { rawValue }
     public var label: String {
         switch self {
-        case .automatic: "Automatic (Ollama, then Claude)"
+        case .automatic: "Automatic (Claude, then Ollama)"
         case .ollama: "Ollama only"
         case .claude: "Claude only"
         case .off: "Off (everything goes to Uncategorized)"
@@ -126,7 +126,7 @@ public enum Categories {
 public struct OllamaCategorizer: Categorizer {
     public var name: String { "Ollama (\(model))" }
     public static let defaultURL = "http://localhost:11434"
-    public static let defaultModel = "gemma4:e4b"
+    public static let defaultModel = "gemma4:12b-mlx"
     let baseURL: URL
     let model: String
     /// How long Ollama keeps the model in memory after a request.
@@ -271,9 +271,10 @@ public struct CategorizerChain: Sendable {
         let claude = claudeKey.flatMap { $0.trimmed.isEmpty ? nil : ClaudeCategorizer(apiKey: $0.trimmed, model: claudeModel) }
         switch provider {
         case .automatic:
-            // If Ollama isn't running the request fails immediately and the next one is tried.
-            list.append(ollama)
+            // Claude is the most accurate (73/73 on HardEvalTests vs 67/73 for gemma4:12b-mlx);
+            // Ollama covers no API key, no network, or an API error.
             if let claude { list.append(claude) }
+            list.append(ollama)
         case .ollama: list.append(ollama)
         case .claude: if let claude { list.append(claude) }
         case .off: break

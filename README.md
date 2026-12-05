@@ -15,8 +15,8 @@ A menu bar app that watches `~/Downloads` for new `.3mf` files, files each one i
 1. It notices a new `.3mf` in Downloads and waits until the download has finished.
 2. It reads the title, designer, description and thumbnail that are stored inside the 3MF.
 3. An AI picks a category and tidies the name. In Automatic mode it tries these in order and uses the first one that works:
-   1. **Ollama** with `gemma4:e4b`: local and free, 15/16 on the test set, loads in a few seconds and uses about 10 GB of memory. `gemma4:26b` scored 16/16 but takes about a minute to load and uses about 16 GB. Switch in Settings → AI.
-   2. **Claude** (`claude-haiku-5-5`): only if you've added an Anthropic API key. 16/16 on the test set, about 1 second per file, roughly $0.0001 per file.
+   1. **Claude** (`claude-haiku-5-5`): needs an Anthropic API key. The most accurate: 73/73 on the harder test set, about 1 second per file, roughly $0.0001 per file.
+   2. **Ollama** with `gemma4:12b-mlx`: the local, free backup when there's no key, no internet or an API error. 67/73 on the harder test set (it tends to file holiday items by what they do), about 2 seconds per file, loads in a few seconds and uses about 10 GB of memory. Switch models in Settings → AI.
 
    If none of them work, the file goes to `Uncategorized`. If the AI's name contains words that aren't in the title, the app uses a rule-based cleanup of the title instead.
 4. The file is moved to `<Library>/<Category>/<Name>/`. Another print profile of the same design goes into the same folder. A file that is already in your library is not filed again: the download is moved to Trash and the existing copy is opened.
@@ -44,7 +44,10 @@ swift test   # parser, naming, organizer and watcher tests
 
 # Compare AI backends on 16 typical titles (slow, opt-in):
 PRINTSORTER_EVAL=1 swift test --filter LiveAITests
-PRINTSORTER_EVAL=1 PRINTSORTER_OLLAMA_MODEL=gemma4:e4b swift test --filter LiveAITests
+PRINTSORTER_EVAL=1 PRINTSORTER_OLLAMA_MODEL=gemma4:26b swift test --filter LiveAITests
 PRINTSORTER_EVAL=1 ANTHROPIC_API_KEY=... swift test --filter LiveAITests/claude
+
+# Harder head-to-head on ~73 cases, including everything in ~/3D Prints (a few minutes):
+PRINTSORTER_HARD_EVAL=1 PRINTSORTER_OLLAMA_MODEL=gemma4:12b-mlx ANTHROPIC_API_KEY=... swift test --filter HardEvalTests
 ```
 The test fixtures in `Tests/PrintSorterTests/Fixtures/*.3mf` are copies of downloaded models. They are kept out of git because they are the designers' licensed files.

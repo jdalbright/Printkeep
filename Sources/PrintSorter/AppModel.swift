@@ -80,7 +80,7 @@ final class AppModel {
             return ollamaModels == nil ? "AI: Ollama isn't running" : "AI: \(ollamaModel) not installed in Ollama"
         case .claude: return hasKey ? "AI: Claude" : "AI: Claude (no API key set)"
         case .automatic:
-            let chain = [ollama, hasKey ? "Claude" : nil].compactMap { $0 }
+            let chain = [hasKey ? "Claude" : nil, ollama].compactMap { $0 }
             return chain.isEmpty ? "No AI available" : "AI: " + chain.joined(separator: " → ")
         }
     }
