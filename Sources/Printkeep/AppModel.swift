@@ -32,8 +32,11 @@ final class AppModel {
 
     let updater = Updater()
     private var watcher: DownloadWatcher?
-    /// Files are processed one at a time, in order.
-    private var queue: [URL] = []
+    /// Files are processed one at a time, in order. `organizeOnly` files come from "Sort … Already in
+    /// Downloads": they're filed without opening them or a notification each.
+    private var queue: [(url: URL, organizeOnly: Bool)] = []
+    /// Files filed by the current "Sort … Already in Downloads" run, for one summary notification.
+    private var organizedCount = 0
 
     private let recentKey = "recentImports"
 
@@ -135,16 +138,16 @@ final class AppModel {
         // Checking a whole archive can take a moment for big files, so do it off the main thread.
         Task {
             let complete = await Task.detached { files.filter(ThreeMFReader.isCompleteArchive) }.value
-            for f in complete { enqueue(f) }
+            for f in complete { enqueue(f, organizeOnly: true) }
         }
     }
 
     /// The file being processed right now, so it isn't queued a second time.
     private var current: URL?
 
-    func enqueue(_ url: URL) {
-        guard url != current, !queue.contains(url) else { return }
-        queue.append(url)
+    func enqueue(_ url: URL, organizeOnly: Bool = false) {
+        guard url != current, !queue.contains(where: { $0.url == url }) else { return }
+        queue.append((url, organizeOnly))
         // Claim the worker here, synchronously, so only one drain loop ever runs.
         if !busy {
             busy = true
@@ -154,17 +157,22 @@ final class AppModel {
 
     private func drain() async {
         while !queue.isEmpty {
-            let url = queue.removeFirst()
+            let (url, organizeOnly) = queue.removeFirst()
             current = url
             updateStatus(processing: url)
-            await process(url)
+            await process(url, organizeOnly: organizeOnly)
             current = nil
+        }
+        if organizedCount > 0 {
+            notify(title: "Sorted \(organizedCount) file\(organizedCount == 1 ? "" : "s")",
+                   body: "From \(watchURL.lastPathComponent) into your library")
+            organizedCount = 0
         }
         busy = false
         updateStatus()
     }
 
-    private func process(_ url: URL) async {
+    private func process(_ url: URL, organizeOnly: Bool) async {
         let defaults = UserDefaults.standard
         let provider = AIProvider(rawValue: defaults.string(forKey: SettingsKey.provider) ?? "") ?? .automatic
         let chain = CategorizerChain.make(provider: provider, ollamaModel: ollamaModel, ollamaURL: ollamaURL,
@@ -181,8 +189,12 @@ final class AppModel {
                                       date: Date(), duplicate: outcome.kind == .duplicate)
             remember(record)
             append(outcome.kind == .duplicate
-                   ? "Already in library: \(outcome.name), opening the existing copy"
+                   ? "Already in library: \(outcome.name)\(organizeOnly ? "" : ", opening the existing copy")"
                    : "Filed \(outcome.name) → \(outcome.category)")
+            if organizeOnly {
+                if outcome.kind == .filed { organizedCount += 1 }
+                return
+            }
             let title = outcome.kind == .duplicate ? "Already in your library" : "Filed in \(outcome.category)"
             switch OpenAfterSorting(rawValue: defaults.string(forKey: SettingsKey.openAfter) ?? "") ?? .never {
             case .always:

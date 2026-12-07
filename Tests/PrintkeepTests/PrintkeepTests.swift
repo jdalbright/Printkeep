@@ -128,6 +128,19 @@ struct StubCategorizer: Categorizer {
         #expect(Date().timeIntervalSince(start) < 5)
     }
 
+    @Test func madeUpCategoryGoesToUncategorized() async {
+        let chain = CategorizerChain([StubCategorizer(result: CategoryResult(category: "Spooky Stuff", cleanName: "Skull", source: "Stub"))])
+        #expect(await chain.categorize(ModelInfo(title: "Skull"), existing: ["Holiday"]).category == "Uncategorized")
+    }
+
+    @Test func usersOwnFolderIsAllowed() async {
+        let chain = CategorizerChain([StubCategorizer(result: CategoryResult(category: "warhammer", cleanName: "Intercessor", source: "Stub"))])
+        #expect(await chain.categorize(ModelInfo(title: "Intercessor"), existing: ["Warhammer"]).category == "Warhammer")
+        let allowed = Categories.allowed(existing: ["Warhammer", "Holiday", "Uncategorized"])
+        #expect(allowed.filter { $0 == "Holiday" }.count == 1)
+        #expect(allowed.contains("Warhammer") && allowed.last == "Uncategorized")
+    }
+
     @Test func promptListsExistingCategories() {
         let p = Categories.prompt(for: ModelInfo(title: "Sign"), existing: ["My Custom Stuff"])
         #expect(p.contains("My Custom Stuff"))

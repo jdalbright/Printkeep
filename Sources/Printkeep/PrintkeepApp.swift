@@ -22,7 +22,19 @@ struct PrintkeepApp: App {
             WelcomeView(model: model)
         }
         .windowResizability(.contentSize)
-        .restorationBehavior(.disabled)
+        .noWindowRestoration()
+    }
+}
+
+extension Scene {
+    /// Keeps macOS from reopening the welcome window at launch. macOS 14 has no such modifier, so
+    /// there the window can reopen if it was left open when Printkeep quit.
+    func noWindowRestoration() -> some Scene {
+        if #available(macOS 15, *) {
+            return restorationBehavior(.disabled)
+        } else {
+            return self
+        }
     }
 }
 

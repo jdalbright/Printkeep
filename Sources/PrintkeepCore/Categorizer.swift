@@ -33,32 +33,59 @@ public enum AIProvider: String, CaseIterable, Sendable, Identifiable {
 public enum Categories {
     public static let fallback = "Uncategorized"
 
-    /// Starting set offered to the AI, with a hint for each. It may reuse any folder already in the library too.
+    /// The standard categories, with a hint for each. The AI must pick one of these, a folder the user
+    /// made in their library, or Uncategorized; it can't make up new ones.
     public static let described: [(String, String)] = [
-        ("Holiday", "Christmas, Halloween, Easter and other seasonal items"),
+        ("Holiday", "anything themed for Christmas, Halloween, Easter or another holiday, even if it's also decor, a toy or kitchenware"),
         ("Toys & Games", "toys, articulated/flexi creatures, board games, dice towers, puzzles"),
-        ("Model Kits", "multi-part kits you assemble, scale models"),
+        ("Fidgets", "fidget spinners, clickers, sliders and other sensory toys"),
+        ("Model Kits", "multi-part kits you assemble, scale models of vehicles or buildings"),
         ("Figures & Miniatures", "statues of characters, busts, tabletop minis"),
-        ("Home Decor", "purely decorative items: vases, wall art, ornaments"),
-        ("Household", "useful things around the house: hooks, hangers, bathroom, cleaning"),
-        ("Kitchen", "anything for food, cooking, spices, utensils, drawers in the kitchen"),
-        ("Organization & Storage", "bins, boxes, Gridfinity, drawer organizers, racks"),
-        ("Tools", "hand-tool accessories, jigs, workshop aids"),
-        ("Gadgets & Tech", "electronics cases, phone/tablet accessories, cable gadgets"),
-        ("Desk & Office", "desk stands, cable clips, pen holders, monitor accessories"),
-        ("Garden & Outdoor", "planters, plant pots, garden and camping items"),
-        ("Fashion & Jewelry", "wearable accessories, jewelry, buckles"),
-        ("Pets", "anything for animals: bowls, feeders, toys, cat/dog accessories"),
-        ("Cosplay & Props", "helmets, masks, armor, replica props"),
-        ("Vehicles", "car, bike and drone parts or accessories"),
+        ("Cosplay & Props", "helmets, masks, armor, wearable or replica props"),
         ("Art & Sculpture", "abstract sculptures, lithophanes, artistic pieces"),
+        ("Home Decor", "purely decorative items: vases, wall art, ornaments, lamps"),
+        ("Household", "useful things around the house: hooks, hangers, bathroom, cleaning, laundry"),
+        ("Kitchen", "anything used in the kitchen or for food and drink, including kitchen storage"),
+        ("Organization & Storage", "bins, boxes, Gridfinity, drawer organizers, racks, pegboard, when not for one room above"),
+        ("Desk & Office", "pen holders, desk organizers, monitor and keyboard accessories (including monitor light bars and their clamps), desk cable clips"),
+        ("Gadgets & Tech", "electronics cases, phone/tablet/controller stands and mounts, chargers, Raspberry Pi and Arduino"),
+        ("Tools", "hand-tool holders and accessories, jigs, workshop aids"),
+        ("Printer Parts & Upgrades", "parts and mods for 3D printers, AMS and filament handling, calibration and test prints"),
+        ("Functional Parts", "generic brackets, hinges, knobs and replacement parts that fit nowhere more specific"),
+        ("Garden & Outdoor", "planters, plant pots, garden, camping and outdoor items"),
+        ("Pets", "anything for animals: bowls, feeders, toys, aquarium and cat/dog accessories"),
+        ("Vehicles", "car, bike and drone parts or accessories"),
+        ("Fashion & Jewelry", "wearable accessories, jewelry, buckles"),
+        ("Signs & Plaques", "signs, name plates, plaques, text keychains"),
         ("Education", "teaching models, science and math aids"),
-        ("Printer Parts & Upgrades", "parts and mods for 3D printers, AMS, filament handling"),
-        ("Signs & Plaques", "signs, name plates, plaques, keychains with text"),
-        ("Fidgets", "fidget spinners, clickers, sensory toys"),
-        ("Functional Parts", "brackets, mounts, replacement parts, mechanical pieces"),
     ]
     public static var suggested: [String] { described.map(\.0) }
+
+    /// Folders in the library that aren't standard categories: ones the user made (or older versions created).
+    static func ownFolders(_ existing: [String]) -> [String] {
+        existing.filter { e in
+            e.caseInsensitiveCompare(fallback) != .orderedSame
+                && !suggested.contains { $0.caseInsensitiveCompare(e) == .orderedSame }
+        }
+    }
+
+    /// Every answer the AI may give: the standard categories, the user's own folders, and Uncategorized.
+    public static func allowed(existing: [String]) -> [String] {
+        suggested + ownFolders(existing) + [fallback]
+    }
+
+    /// JSON schema for the AI's answer. The category is limited to `allowed(existing:)`.
+    static func schema(existing: [String]) -> [String: Any] {
+        [
+            "type": "object",
+            "properties": [
+                "category": ["type": "string", "enum": allowed(existing: existing)],
+                "cleanName": ["type": "string"],
+            ],
+            "required": ["category", "cleanName"],
+            "additionalProperties": false,
+        ]
+    }
 
     static func prompt(for info: ModelInfo, existing: [String]) -> String {
         var p = """
@@ -71,7 +98,7 @@ public enum Categories {
         if let desc = info.description {
             p += "\nDescription: \(String(desc.prefix(600)))"
         }
-        let extra = existing.filter { e in !suggested.contains { $0.caseInsensitiveCompare(e) == .orderedSame } && e != fallback }
+        let extra = ownFolders(existing)
         p += "\n\nCategories (pick the most specific one that fits what the object is FOR):\n"
         p += described.map { "- \($0.0): \($0.1)" }.joined(separator: "\n")
         if !extra.isEmpty { p += "\n" + extra.map { "- \($0): (your own folder)" }.joined(separator: "\n") }
@@ -79,8 +106,9 @@ public enum Categories {
 
 
         Category rules:
-        - Use one of the categories above. Only invent a new one if none fit; keep it 1-3 words in Title Case.
-        - If the title is meaningless (random letters, just a file name) and there is no description, use "\(fallback)".
+        - Answer with one of the categories above, spelled exactly as listed. Never make up a new category.
+        - The user's own folders are more specific than the standard ones: use one whenever the object belongs in it.
+        - If the title is meaningless (random letters, just a file name) and there is no description, or nothing above fits, use "\(fallback)".
 
         Name rules:
         - Keep the real name of the object, spelled exactly as in the title (e.g. "Grinch Christmas Directional Sign").
@@ -102,7 +130,8 @@ public enum Categories {
         } else if let match = (existing + suggested).first(where: { $0.caseInsensitiveCompare(cat) == .orderedSame }) {
             r.category = match
         } else {
-            r.category = cat
+            // Not a category we offered (the schema should prevent this): don't create a new folder.
+            r.category = fallback
         }
         let name = r.cleanName.trimmed
         r.cleanName = name.isEmpty || !nameIsFaithful(name, to: info) ? NameCleaner.clean(info.title) : name
@@ -156,11 +185,7 @@ public struct OllamaCategorizer: Categorizer {
             "think": false,
             "keep_alive": keepAlive,
             "options": ["temperature": 0],
-            "format": [
-                "type": "object",
-                "properties": ["category": ["type": "string"], "cleanName": ["type": "string"]],
-                "required": ["category", "cleanName"],
-            ],
+            "format": Categories.schema(existing: existing),
             "messages": [
                 ["role": "system", "content": "You organize a library of downloaded 3D printing files into folders."],
                 ["role": "user", "content": Categories.prompt(for: info, existing: existing)],
@@ -213,15 +238,7 @@ public struct ClaudeCategorizer: Categorizer {
     }
 
     public func categorize(_ info: ModelInfo, existing: [String]) async throws -> CategoryResult {
-        let schema: [String: Any] = [
-            "type": "object",
-            "properties": [
-                "category": ["type": "string"],
-                "cleanName": ["type": "string"],
-            ],
-            "required": ["category", "cleanName"],
-            "additionalProperties": false,
-        ]
+        let schema = Categories.schema(existing: existing)
         let body: [String: Any] = [
             "model": model,
             "max_tokens": 2048,
@@ -283,7 +300,7 @@ public struct CategorizerChain: Sendable {
         let claude = claudeKey.flatMap { $0.trimmed.isEmpty ? nil : ClaudeCategorizer(apiKey: $0.trimmed, model: claudeModel) }
         switch provider {
         case .automatic:
-            // Claude is the most accurate (73/73 on HardEvalTests vs 67/73 for gemma4:12b-mlx);
+            // Claude first: on HardEvalTests both score about 94%, but Claude is faster and needs no local setup;
             // Ollama covers no API key, no network, or an API error.
             if let claude { list.append(claude) }
             list.append(ollama)
